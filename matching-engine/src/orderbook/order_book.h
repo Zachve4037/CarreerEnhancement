@@ -7,11 +7,13 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <list>
 #include <map>
 #include <optional>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 struct PriceLevel {
@@ -63,6 +65,25 @@ struct OrderBookSnapshot {
   std::vector<PriceLevelSnapshot> asks;
 
   bool operator==(const OrderBookSnapshot &) const = default;
+};
+
+struct AddOrder {
+  OrderSnapshot order;
+};
+
+struct UpdateOrder {
+  OrderSnapshot order;
+};
+
+struct RemoveOrder {
+  OrderId order_id;
+};
+
+using OrderBookOperation = std::variant<AddOrder, UpdateOrder, RemoveOrder>;
+
+struct OrderBookDelta {
+  Sequence sequence;
+  std::vector<OrderBookOperation> operations;
 };
 
 class OrderBook {
@@ -276,12 +297,8 @@ public:
       return std::nullopt;
     }
 
-    const NewOrder command{
-      replacement.id,
-      replacement.side,
-      replacement.price,
-      replacement.quantity
-    };
+    const NewOrder command{replacement.id, replacement.side, replacement.price,
+                           replacement.quantity};
 
     if (validate(command).has_value()) {
       return std::nullopt;
@@ -314,16 +331,252 @@ public:
     return result;
   }
 
+  [[nodiscard]] bool restore(const OrderBookSnapshot &snapshot) {
+    decltype(bids_) restored_bids;
+    decltype(asks_) restored_asks;
+    decltype(order_index_) restored_order_index;
+
+    const auto restore_side = [&](const std::vector<PriceLevelSnapshot> &levels,
+                                  Side expected_side,
+                                  auto &destination) -> bool {
+      for (const auto &level_snapshot : levels) {
+        if (level_snapshot.side != expected_side || level_snapshot.price <= 0 ||
+            level_snapshot.orders.empty()) {
+          return false;
+        }
+
+        auto [level_it, inserted] =
+            destination.try_emplace(level_snapshot.price);
+
+        if (!inserted) {
+          return false;
+        }
+
+        auto &level = level_it->second;
+
+        for (const auto &saved_order : level_snapshot.orders) {
+          if (saved_order.id == 0 || saved_order.side != expected_side ||
+              saved_order.price != level_snapshot.price ||
+              saved_order.quantity == 0 ||
+              saved_order.filled_quantity >= saved_order.quantity) {
+            return false;
+          }
+
+          const bool valid_status =
+              (saved_order.status == OrderStatus::Open &&
+               saved_order.filled_quantity == 0) ||
+              (saved_order.status == OrderStatus::PartiallyFilled &&
+               saved_order.filled_quantity > 0);
+
+          if (!valid_status) {
+            return false;
+          }
+
+          const Quantity remaining = saved_order.remaining_quantity();
+
+          if (remaining >
+              std::numeric_limits<Quantity>::max() - level.total_quantity) {
+            return false;
+          }
+
+          Order order{saved_order.id, saved_order.side, saved_order.price,
+                      saved_order.quantity, saved_order.sequence};
+
+          order.filled_quantity = saved_order.filled_quantity;
+          order.status = saved_order.status;
+
+          level.orders.push_back(std::move(order));
+
+          auto order_it = std::prev(level.orders.end());
+
+          const auto [index_it, index_inserted] = restored_order_index.emplace(
+              order_it->id,
+              OrderLocation{expected_side, order_it->price, order_it});
+
+          if (!index_inserted) {
+            return false;
+          }
+
+          level.total_quantity += remaining;
+        }
+
+        level.order_count = level.orders.size();
+      }
+
+      return true;
+    };
+
+    if (!restore_side(snapshot.bids, Side::Buy, restored_bids) ||
+        !restore_side(snapshot.asks, Side::Sell, restored_asks)) {
+      return false;
+    }
+
+    bids_.swap(restored_bids);
+    asks_.swap(restored_asks);
+    order_index_.swap(restored_order_index);
+
+    return true;
+  }
+
+  [[nodiscard]] bool apply_delta(const OrderBookDelta &delta) {
+    OrderBook candidate;
+
+    if (!candidate.restore(snapshot())) {
+      return false;
+    }
+
+    const auto is_active_order = [](const OrderSnapshot &order) {
+      if (order.id == 0 || order.price <= 0 || order.quantity == 0 ||
+          order.filled_quantity >= order.quantity ||
+          (order.side != Side::Buy && order.side != Side::Sell)) {
+        return false;
+      }
+
+      return (order.status == OrderStatus::Open &&
+              order.filled_quantity == 0) ||
+             (order.status == OrderStatus::PartiallyFilled &&
+              order.filled_quantity > 0);
+    };
+
+    for (const auto &operation : delta.operations) {
+      if (const auto *add = std::get_if<AddOrder>(&operation)) {
+        const auto &saved = add->order;
+
+        if (!is_active_order(saved) || candidate.contains_order(saved.id)) {
+          return false;
+        }
+
+        Order order{saved.id, saved.side, saved.price, saved.quantity,
+                    saved.sequence};
+
+        order.filled_quantity = saved.filled_quantity;
+        order.status = saved.status;
+
+        const auto add_to_book = [&](auto &book) {
+          auto &level = book[saved.price];
+
+          const Quantity remaining = saved.remaining_quantity();
+
+          if (remaining >
+              std::numeric_limits<Quantity>::max() - level.total_quantity) {
+            return false;
+          }
+
+          level.orders.push_back(std::move(order));
+          auto order_it = std::prev(level.orders.end());
+
+          level.total_quantity += remaining;
+          ++level.order_count;
+
+          candidate.order_index_.emplace(
+              saved.id, OrderLocation{saved.side, saved.price, order_it});
+
+          return true;
+        };
+
+        const bool inserted = saved.side == Side::Buy
+                                  ? add_to_book(candidate.bids_)
+                                  : add_to_book(candidate.asks_);
+
+        if (!inserted) {
+          return false;
+        }
+      } else if (const auto *update = std::get_if<UpdateOrder>(&operation)) {
+        const auto &saved = update->order;
+
+        if (!is_active_order(saved)) {
+          return false;
+        }
+
+        auto index_it = candidate.order_index_.find(saved.id);
+
+        if (index_it == candidate.order_index_.end()) {
+          return false;
+        }
+
+        const OrderLocation &location = index_it->second;
+        Order &existing = *location.order_it;
+
+        // An update must not change order identity,
+        // price, quantity, side or FIFO priority.
+        if (existing.side != saved.side || existing.price != saved.price ||
+            existing.quantity != saved.quantity ||
+            existing.sequence != saved.sequence) {
+          return false;
+        }
+
+        const auto update_in_book = [&](auto &book) {
+          auto level_it = book.find(saved.price);
+
+          if (level_it == book.end()) {
+            return false;
+          }
+
+          auto &level = level_it->second;
+
+          const Quantity old_remaining = existing.remaining_quantity();
+
+          const Quantity new_remaining = saved.remaining_quantity();
+
+          if (level.total_quantity < old_remaining) {
+            return false;
+          }
+
+          const Quantity quantity_without_order =
+              level.total_quantity - old_remaining;
+
+          if (new_remaining >
+              std::numeric_limits<Quantity>::max() - quantity_without_order) {
+            return false;
+          }
+
+          level.total_quantity = quantity_without_order + new_remaining;
+
+          existing.filled_quantity = saved.filled_quantity;
+          existing.status = saved.status;
+
+          return true;
+        };
+
+        bool updated = false;
+
+        if (saved.side == Side::Buy) {
+          updated = update_in_book(candidate.bids_);
+        } else if (saved.side == Side::Sell) {
+          updated = update_in_book(candidate.asks_);
+        }
+
+        if (!updated) {
+          return false;
+        }
+      }
+
+      // ---------------------------------------------------------
+      // REMOVE ORDER
+      // ---------------------------------------------------------
+      else if (const auto *remove = std::get_if<RemoveOrder>(&operation)) {
+        if (!candidate.cancel_order(remove->order_id)) {
+          return false;
+        }
+      }
+    }
+
+    // All operations succeeded. Commit the new state.
+    bids_.swap(candidate.bids_);
+    asks_.swap(candidate.asks_);
+    order_index_.swap(candidate.order_index_);
+
+    return true;
+  }
+
 private:
   std::map<Price, PriceLevel, std::greater<Price>> bids_;
   std::map<Price, PriceLevel, std::less<Price>> asks_;
   std::unordered_map<OrderId, OrderLocation> order_index_;
 
   template <typename Book>
-static void append_snapshot_side(
-    const Book &book,
-    Side side,
-    std::vector<PriceLevelSnapshot> &out) {
+  static void append_snapshot_side(const Book &book, Side side,
+                                   std::vector<PriceLevelSnapshot> &out) {
 
     for (const auto &[price, level] : book) {
       PriceLevelSnapshot level_snapshot;
@@ -333,14 +586,9 @@ static void append_snapshot_side(
       level_snapshot.orders.reserve(level.orders.size());
 
       for (const auto &order : level.orders) {
-        level_snapshot.orders.push_back(OrderSnapshot{
-            order.id,
-            order.side,
-            order.price,
-            order.quantity,
-            order.filled_quantity,
-            order.sequence,
-            order.status});
+        level_snapshot.orders.push_back(
+            OrderSnapshot{order.id, order.side, order.price, order.quantity,
+                          order.filled_quantity, order.sequence, order.status});
       }
 
       out.push_back(std::move(level_snapshot));
