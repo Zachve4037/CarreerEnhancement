@@ -16,6 +16,7 @@ add_executable(command_parser_test
         replay_log_test.cpp
         binary_protocol_test.cpp
         ../src/orderbook/command_parser.cpp
+        order_book_subscriber_test.cpp
 )
 
 target_link_libraries(command_parser_test
