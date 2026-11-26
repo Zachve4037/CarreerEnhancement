@@ -1,6 +1,3 @@
-//
-// Created by zachvem on 26-Nov-26.
-//
 #include "../src/network/tcp_gateway.h"
 
 #include <gtest/gtest.h>
@@ -10,9 +7,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
-#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -65,8 +62,9 @@ int connect_to_gateway(std::uint16_t port) {
     timeout.tv_sec = 2;
     timeout.tv_usec = 0;
 
-    (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
-                       &timeout, sizeof(timeout));
+    (void)::setsockopt(
+        fd, SOL_SOCKET, SO_RCVTIMEO,
+        &timeout, sizeof(timeout));
 
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -125,7 +123,8 @@ std::string receive_line(int fd) {
         }
 
         if (received == 0) {
-            throw std::runtime_error("Connection closed unexpectedly");
+            throw std::runtime_error(
+                "Connection closed unexpectedly");
         }
 
         if (character == '\n') {
@@ -162,7 +161,8 @@ protected:
             }
         }
 
-        ASSERT_TRUE(connected) << "Gateway did not start listening";
+        ASSERT_TRUE(connected)
+            << "Gateway did not start listening";
     }
 
     void TearDown() override {
@@ -188,7 +188,8 @@ TEST_F(TcpGatewayIntegrationTest, AcceptsValidOrder) {
     ::close(client);
 }
 
-TEST_F(TcpGatewayIntegrationTest, ProcessesMultipleCommandsOnOneConnection) {
+TEST_F(TcpGatewayIntegrationTest,
+       ProcessesMultipleCommandsOnOneConnection) {
     const int client = connect_client();
 
     send_bytes(
@@ -203,7 +204,8 @@ TEST_F(TcpGatewayIntegrationTest, ProcessesMultipleCommandsOnOneConnection) {
     ::close(client);
 }
 
-TEST_F(TcpGatewayIntegrationTest, HandlesCommandSplitAcrossMultipleWrites) {
+TEST_F(TcpGatewayIntegrationTest,
+       HandlesCommandSplitAcrossMultipleWrites) {
     const int client = connect_client();
 
     send_bytes(client, "NEW 1 BUY ");
@@ -229,13 +231,12 @@ TEST_F(TcpGatewayIntegrationTest, RejectsMalformedCommand) {
     ::close(client);
 }
 
-TEST_F(TcpGatewayIntegrationTest, HandlesClientDisconnectAndReconnect) {
+TEST_F(TcpGatewayIntegrationTest,
+       HandlesClientDisconnectAndReconnect) {
     const int first_client = connect_client();
 
-    // Disconnect without sending anything.
     ::close(first_client);
 
-    // The server should accept another client.
     const int second_client = connect_client();
 
     send_bytes(second_client, "NEW 2 SELL 10600 5\n");
@@ -245,7 +246,8 @@ TEST_F(TcpGatewayIntegrationTest, HandlesClientDisconnectAndReconnect) {
     ::close(second_client);
 }
 
-TEST_F(TcpGatewayIntegrationTest, RejectsMessageExceedingMaximumSize) {
+TEST_F(TcpGatewayIntegrationTest,
+       RejectsMessageExceedingMaximumSize) {
     const int client = connect_client();
 
     const std::string oversized_message(4097, 'A');
