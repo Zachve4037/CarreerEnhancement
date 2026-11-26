@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <unistd.h>
 #include <variant>
+#include <poll.h>
 
 namespace {
 const char *request_error_message(RequestError error) noexcept {
@@ -47,6 +48,7 @@ TcpGateway::TcpGateway(RequestProcessor &processor, std::uint16_t port)
     : processor_(processor), port_(port) {}
 
 void TcpGateway::run() {
+  stop_requested_.store(false);
   const int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
 
   if (server_fd < 0) {
@@ -81,7 +83,30 @@ void TcpGateway::run() {
                                std::string(std::strerror(errno)));
     }
 
-    while (true) {
+    while (!stop_requested_.load()) {
+      pollfd server_poll{};
+      server_poll.fd = server_fd;
+      server_poll.events = POLLIN;
+
+      const int ready = ::poll(&server_poll, 1, 100);
+
+      if (ready < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+
+        throw std::runtime_error("poll() failed: " +
+                                 std::string(std::strerror(errno)));
+      }
+
+      if (ready == 0) {
+        continue;
+      }
+
+      if ((server_poll.revents & POLLIN) == 0) {
+        continue;
+      }
+
       const int client_fd = ::accept(server_fd, nullptr, nullptr);
 
       if (client_fd < 0) {
@@ -94,7 +119,6 @@ void TcpGateway::run() {
       }
 
       handle_client(client_fd);
-
       ::close(client_fd);
     }
   } catch (...) {
@@ -135,13 +159,13 @@ void TcpGateway::handle_client(int client_fd) {
         }
 
         pending_data.clear();
+        continue;
       }
 
       pending_data.push_back(character);
 
       if (pending_data.size() > max_message_size) {
         (void)send_all(client_fd, "ERROR MESSAGE_TOO_LONG\n");
-
         return;
       }
     }
@@ -183,13 +207,8 @@ bool TcpGateway::send_all(int socket_fd, std::string_view message) {
 
   while (total_sent < message.size()) {
 
-const ssize_t sent = ::send(
-    socket_fd,
-    message.data() + total_sent,
-    message.size() - total_sent,
-    MSG_NOSIGNAL
-);
-
+    const ssize_t sent = ::send(socket_fd, message.data() + total_sent,
+                                message.size() - total_sent, MSG_NOSIGNAL);
 
     if (sent < 0) {
       if (errno == EINTR) {
@@ -207,3 +226,5 @@ const ssize_t sent = ::send(
 
   return true;
 }
+
+void TcpGateway::stop() noexcept { stop_requested_.store(true); }

@@ -8,6 +8,7 @@
 #include "../orderbook/request_processor.h"
 #include <cstdint>
 #include <string>
+#include <atomic>
 
 class TcpGateway{
 public:
@@ -15,12 +16,15 @@ public:
   // starts the server. this function runs until an error occurs
   // or the process is interrupted
   void run();
+
+  void stop() noexcept;
 private:
   static constexpr std::size_t max_message_size = 4096;
 
   RequestProcessor& processor_;
   std::uint16_t port_;
   RequestId next_requeist_id_{1};
+  std::atomic<bool> stop_requested_{false};
 
   void handle_client(int client_fd);
 

@@ -19,8 +19,21 @@ add_executable(command_parser_test
         order_book_subscriber_test.cpp
 )
 
+
 target_link_libraries(command_parser_test
         PRIVATE GTest::gtest_main matching_engine_protocol
+)
+
+add_executable(tcp_gateway_integration_test
+        tcp_gateway_integration_test.cpp
+        ../src/network/tcp_gateway.cpp
+        ../src/orderbook/command_parser.cpp
+)
+
+target_link_libraries(tcp_gateway_integration_test
+        PRIVATE
+        GTest::gtest_main
+        matching_engine_protocol
 )
 
 include(GoogleTest)
