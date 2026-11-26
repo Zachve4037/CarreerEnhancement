@@ -1,0 +1,40 @@
+//
+// Created by zachvem on 26-Nov-26.
+//
+
+#ifndef CPPFIRST_TCP_GATEWAY_H
+#define CPPFIRST_TCP_GATEWAY_H
+
+#include "../orderbook/request_processor.h"
+#include <cstdint>
+#include <string>
+
+class TcpGateway{
+public:
+  explicit TcpGateway(RequestProcessor& processor, std::uint16_t port = 9000);
+  // starts the server. this function runs until an error occurs
+  // or the process is interrupted
+  void run();
+private:
+  static constexpr std::size_t max_message_size = 4096;
+
+  RequestProcessor& processor_;
+  std::uint16_t port_;
+  RequestId next_requeist_id_{1};
+
+  void handle_client(int client_fd);
+
+  [[nodiscard]]
+  bool process_line(int client_fd, const std::string& line);
+
+  [[nodiscard]]
+  static std::string make_response(
+    std::string_view line,
+    RequestProcessor& processor,
+    RequestId request_id);
+
+  [[nodiscard]]
+  static bool send_all(int socket_fd, std::string_view message);
+};
+
+#endif // CPPFIRST_TCP_GATEWAY_H
