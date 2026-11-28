@@ -1,6 +1,5 @@
 #include "tcp_gateway.h"
 
-#include "../../../cmake-build-debug/_deps/google_benchmark-src/src/arraysize.h"
 #include "../../../src/7_week_networking_and_protocol_framing/frame.h"
 #include "../orderbook/command_parser.h"
 
