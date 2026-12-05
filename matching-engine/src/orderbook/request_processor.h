@@ -33,7 +33,8 @@ enum class RequestError {
     DuplicateOrderId = 8,
     UnknownOrder = 9,
     ReplacementFailed = 10,
-    InvalidAccountId = 11
+    InvalidAccountId = 11,
+    AccountOwnershipViolation = 12
 };
 
 struct RequestResult {
@@ -234,8 +235,12 @@ private:
             return rejected(map_validation_error(*error));
         }
 
-        if (!order_book_.contains_order(command.id)) {
+        const Order* existing = order_book_.find_order(command.id);
+        if (existing == nullptr) {
             return rejected(RequestError::UnknownOrder);
+        }
+        if (existing->account_id != command.account_id) {
+            return rejected(RequestError::AccountOwnershipViolation);
         }
 
         if (!order_book_.cancel_order(command.id)) {
@@ -250,8 +255,12 @@ private:
             return rejected(map_validation_error(*error));
         }
 
-        if (!order_book_.contains_order(command.old_id)) {
+        const Order* existing = order_book_.find_order(command.old_id);
+        if (existing == nullptr) {
             return rejected(RequestError::UnknownOrder);
+        }
+        if (existing->account_id != command.replacement.account_id) {
+            return rejected(RequestError::AccountOwnershipViolation);
         }
 
         if (order_book_.contains_order(command.replacement.id)) {

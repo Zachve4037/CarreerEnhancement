@@ -738,3 +738,23 @@ The order-book domain provides a concrete workload for demonstrating general sys
 * modular design;
 * testing;
 * benchmarking.
+
+## TCP gateway connection model
+
+The TCP gateway uses non-blocking sockets and `poll()` to multiplex client
+connections. Each connection owns its input framing buffer, output buffer,
+authenticated account identity, and per-connection token bucket. A partial
+command from one client therefore does not block reads from other clients.
+
+Authenticated accounts share a second token bucket that persists across
+reconnections for the lifetime of the gateway process. The gateway binds the
+account identity to the session and rejects commands that name a different
+account. `RequestProcessor` also enforces order ownership for cancel and
+replace operations.
+
+Network I/O is multiplexed, while matching-state mutation remains serialized
+on the event-loop thread. This is intentional: the order book, request cache,
+command history, and sequence counters form one ordered state machine. If the
+processor is later moved to a worker, requests should enter a bounded ordered
+queue and the processor must remain single-writer unless its state model is
+redesigned for concurrency.

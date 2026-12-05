@@ -22,7 +22,7 @@ public:
           last_refill_(now) {
         if (!std::isfinite(capacity_) ||
     !std::isfinite(refill_rate_) ||
-    capacity_ <= 0.0 ||
+    capacity_ < 1.0 ||
     refill_rate_ < 0.0) {
             throw std::invalid_argument("Invalid token bucket configuration");
     }

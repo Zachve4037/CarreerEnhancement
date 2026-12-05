@@ -19,6 +19,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <utility>
 
 namespace {
     using namespace std::chrono_literals;
@@ -139,10 +140,17 @@ namespace {
         TcpGateway gateway;
         std::thread server_thread;
 
-        explicit TcpGatewayIntegrationTest(
-            RateLimitConfig config = {})
-            : gateway(processor, port, config) {
+        static GatewayConfig default_config() {
+            GatewayConfig config;
+            config.account_credentials.emplace(1, "test-secret-1");
+            for (AccountId account = 1000; account < 1012; ++account)
+                config.account_credentials.emplace(account, "test-secret-" + std::to_string(account));
+            return config;
         }
+
+        explicit TcpGatewayIntegrationTest(GatewayConfig config = default_config())
+            : gateway(processor, port, std::move(config)) {}
+
 
 
         void SetUp() override {
@@ -174,10 +182,18 @@ namespace {
         }
 
         int connect_client() { return connect_to_gateway(port); }
+
+        int connect_authenticated_client(AccountId account = 1,
+                                         const std::string& secret = "test-secret-1") {
+            const int fd = connect_client();
+            send_bytes(fd, "AUTH " + std::to_string(account) + " " + secret + "\n");
+            EXPECT_EQ(receive_line(fd), "OK AUTHENTICATED");
+            return fd;
+        }
     };
 
     TEST_F(TcpGatewayIntegrationTest, AcceptsValidOrder) {
-        const int client = connect_client();
+        const int client = connect_authenticated_client();
 
         send_bytes(client, "NEW 1 1 BUY 10500 10\n");
 
@@ -187,7 +203,7 @@ namespace {
     }
 
     TEST_F(TcpGatewayIntegrationTest, ProcessesMultipleCommandsOnOneConnection) {
-        const int client = connect_client();
+        const int client = connect_authenticated_client();
 
         send_bytes(client, "NEW 1 1 BUY 10500 10\n"
                    "CANCEL 1 1\n");
@@ -199,7 +215,7 @@ namespace {
     }
 
     TEST_F(TcpGatewayIntegrationTest, HandlesCommandSplitAcrossMultipleWrites) {
-        const int client = connect_client();
+        const int client = connect_authenticated_client();
 
         send_bytes(client, "NEW 1 1 BUY ");
         std::this_thread::sleep_for(20ms);
@@ -212,7 +228,7 @@ namespace {
     }
 
     TEST_F(TcpGatewayIntegrationTest, RejectsMalformedCommand) {
-        const int client = connect_client();
+        const int client = connect_authenticated_client();
 
         send_bytes(client, "THIS IS NOT A VALID COMMAND\n");
 
@@ -229,7 +245,7 @@ namespace {
 
         ::close(first_client);
 
-        const int second_client = connect_client();
+        const int second_client = connect_authenticated_client();
 
         send_bytes(second_client, "NEW 1 2 SELL 10600 5\n");
 
@@ -239,7 +255,7 @@ namespace {
     }
 
     TEST_F(TcpGatewayIntegrationTest, RejectsMessageExceedingMaximumSize) {
-        const int client = connect_client();
+        const int client = connect_authenticated_client();
 
         const std::string oversized_message(4097, 'A');
 
@@ -269,7 +285,7 @@ TEST_F(TcpGatewayIntegrationTest, HandlesBurstOfConcurrentClients) {
     for (int i = 0; i < client_count; ++i) {
         clients.emplace_back([&, i]() {
             try {
-                const int client = connect_client();
+                const int client = connect_authenticated_client();
 
                 ready_clients.fetch_add(1);
 
@@ -279,7 +295,7 @@ TEST_F(TcpGatewayIntegrationTest, HandlesBurstOfConcurrentClients) {
 
                 const auto request_start = std::chrono::steady_clock::now();
 
-                const std::string command = "NEW " + std::to_string(1000 + i) + " " +
+                const std::string command = "NEW 1 " +
                                             std::to_string(2000 + i) +
                                             " BUY 10500 10\n";
 
@@ -346,47 +362,32 @@ TEST_F(TcpGatewayIntegrationTest, HandlesBurstOfConcurrentClients) {
             << "P95 response latency: " << p95 << " ms\n";
 }
 
-TEST_F(TcpGatewayIntegrationTest, SlowClientBlocksOtherClients) {
-    // Client A connects and starts sending a command,
-    // but deliberately does not finish it.
-    const int slow_client = connect_client();
-
+TEST_F(TcpGatewayIntegrationTest, SlowClientDoesNotBlockOtherClients) {
+    const int slow_client = connect_authenticated_client();
     send_bytes(slow_client, "NEW 1 5000 BUY ");
 
-    // Give the server time to enter recv() again,
-    // waiting for the rest of the command.
-    std::this_thread::sleep_for(100ms);
+    std::this_thread::sleep_for(50ms);
 
-    // Client B connects and sends a complete command.
-    const int normal_client = connect_client();
-
+    const int normal_client = connect_authenticated_client();
     send_bytes(normal_client, "NEW 1 5001 BUY 10500 10\n");
 
-    // Check whether B receives anything while A is still connected.
     pollfd client_poll{};
     client_poll.fd = normal_client;
     client_poll.events = POLLIN;
+    const int ready = ::poll(&client_poll, 1, 1000);
 
-    const int ready = ::poll(&client_poll, 1, 200);
+    EXPECT_EQ(ready, 1) << "A partial command from another client blocked this client";
+    if (ready == 1) EXPECT_EQ(receive_line(normal_client), "OK");
 
-    EXPECT_EQ(ready, 0) << "Expected the slow client to block the gateway, "
-                         "but the second client received data";
-
-    // Disconnect A. The server should now leave handle_client()
-    // and accept B.
     ::close(slow_client);
-
-    EXPECT_EQ(receive_line(normal_client), "OK");
-
     ::close(normal_client);
 }
 
-
 TEST_F(TcpGatewayIntegrationTest, EnforcesPerConnectionRateLimit) {
-    const int client = connect_client();
+    const int client = connect_authenticated_client();
 
-    // Consume all 10 initial tokens.
-    for (int i = 0; i < 10; ++i) {
+    // AUTH consumed one token, leaving nine command tokens.
+    for (int i = 0; i < 9; ++i) {
         const std::string command =
                 "NEW 1 " + std::to_string(1000 + i) +
                 " BUY 10500 10\n";
@@ -395,15 +396,15 @@ TEST_F(TcpGatewayIntegrationTest, EnforcesPerConnectionRateLimit) {
         EXPECT_EQ(receive_line(client), "OK");
     }
 
-    // The eleventh immediate message must be rejected.
-    send_bytes(client, "NEW 1 1010 BUY 10500 10\n");
+    // The next immediate command must be rejected.
+    send_bytes(client, "NEW 1 1009 BUY 10500 10\n");
 
     EXPECT_EQ(receive_line(client), "ERROR RATE_LIMIT_EXCEEDED");
 
     // Wait for at least one token to be replenished.
     std::this_thread::sleep_for(250ms);
 
-    send_bytes(client, "NEW 1 1011 BUY 10500 10\n");
+    send_bytes(client, "NEW 1 1010 BUY 10500 10\n");
 
     EXPECT_EQ(receive_line(client), "OK");
 
@@ -411,10 +412,10 @@ TEST_F(TcpGatewayIntegrationTest, EnforcesPerConnectionRateLimit) {
 }
 
 TEST_F(TcpGatewayIntegrationTest, MalformedMessagesConsumeRateLimitTokens) {
-    const int client = connect_client();
+    const int client = connect_authenticated_client();
 
-    // Nine valid messages consume nine tokens.
-    for (int i = 0; i < 9; ++i) {
+    // AUTH plus eight valid messages consume nine tokens.
+    for (int i = 0; i < 8; ++i) {
         const std::string command =
                 "NEW 1 " + std::to_string(3000 + i) +
                 " BUY 10500 10\n";
@@ -430,34 +431,89 @@ TEST_F(TcpGatewayIntegrationTest, MalformedMessagesConsumeRateLimitTokens) {
         receive_line(client).starts_with("ERROR PARSE_ERROR:"));
 
     // No tokens remain.
-    send_bytes(client, "NEW 1 3010 BUY 10500 10\n");
+    send_bytes(client, "NEW 1 3008 BUY 10500 10\n");
 
     EXPECT_EQ(receive_line(client), "ERROR RATE_LIMIT_EXCEEDED");
 
     ::close(client);
 }
 
+TEST_F(TcpGatewayIntegrationTest, RejectsUnauthenticatedCommands) {
+    const int client = connect_client();
+    send_bytes(client, "NEW 1 7000 BUY 10500 10\n");
+    EXPECT_EQ(receive_line(client), "ERROR AUTH_REQUIRED");
+    ::close(client);
+}
+
+TEST_F(TcpGatewayIntegrationTest, RejectsCommandForDifferentAccount) {
+    const int client = connect_authenticated_client(1, "test-secret-1");
+    send_bytes(client, "NEW 1001 7001 BUY 10500 10\n");
+    EXPECT_EQ(receive_line(client), "ERROR ACCOUNT_ID_MISMATCH");
+    ::close(client);
+}
+
 TEST(TcpGatewayConfigurationTest, RejectsInvalidRateLimitConfiguration) {
     RequestProcessor processor;
 
-    EXPECT_THROW(
-        TcpGateway(processor, 9000, RateLimitConfig{0.0, 5.0}),
-        std::invalid_argument);
+    GatewayConfig invalid_capacity;
+    invalid_capacity.account_credentials.emplace(1, "secret");
+    invalid_capacity.per_connection_rate_limit = RateLimitConfig{0.0, 5.0};
+    EXPECT_THROW(TcpGateway(processor, 9000, invalid_capacity), std::invalid_argument);
 
-    EXPECT_THROW(
-        TcpGateway(processor, 9000, RateLimitConfig{10.0, -1.0}),
-        std::invalid_argument);
+    GatewayConfig invalid_refill;
+    invalid_refill.account_credentials.emplace(1, "secret");
+    invalid_refill.per_account_rate_limit = RateLimitConfig{10.0, -1.0};
+    EXPECT_THROW(TcpGateway(processor, 9000, invalid_refill), std::invalid_argument);
+}
+
+class AccountRateLimitGatewayTest : public TcpGatewayIntegrationTest {
+protected:
+    AccountRateLimitGatewayTest()
+        : TcpGatewayIntegrationTest([] {
+            GatewayConfig config;
+            config.per_connection_rate_limit = RateLimitConfig{20.0, 0.0};
+            config.per_account_rate_limit = RateLimitConfig{2.0, 0.0};
+            config.account_credentials.emplace(1, "test-secret-1");
+            config.account_credentials.emplace(2, "test-secret-2");
+            return config;
+        }()) {}
+};
+
+TEST_F(AccountRateLimitGatewayTest, AccountLimitPersistsAcrossReconnectsAndIsPerAccount) {
+    const int first = connect_authenticated_client(1, "test-secret-1");
+    send_bytes(first, "NEW 1 8001 BUY 10500 1\n");
+    EXPECT_EQ(receive_line(first), "OK");
+    send_bytes(first, "NEW 1 8002 BUY 10500 1\n");
+    EXPECT_EQ(receive_line(first), "OK");
+    ::close(first);
+
+    // Account 2 has an independent bucket.
+    const int other_account = connect_authenticated_client(2, "test-secret-2");
+    send_bytes(other_account, "NEW 2 8003 BUY 10500 1\n");
+    EXPECT_EQ(receive_line(other_account), "OK");
+    ::close(other_account);
+
+    // Reconnecting as account 1 does not reset its account-level allowance.
+    const int reconnected = connect_authenticated_client(1, "test-secret-1");
+    send_bytes(reconnected, "NEW 1 8004 BUY 10500 1\n");
+    EXPECT_EQ(receive_line(reconnected), "ERROR ACCOUNT_RATE_LIMIT_EXCEEDED");
+    ::close(reconnected);
 }
 
 class SmallRateLimitGatewayTest : public TcpGatewayIntegrationTest {
 protected:
     SmallRateLimitGatewayTest()
-        : TcpGatewayIntegrationTest(RateLimitConfig{2.0, 1.0}) {
-    }
+        : TcpGatewayIntegrationTest([] {
+            GatewayConfig config;
+            config.per_connection_rate_limit = RateLimitConfig{3.0, 1.0};
+            config.per_account_rate_limit = RateLimitConfig{50.0, 20.0};
+            config.account_credentials.emplace(1, "test-secret-1");
+            return config;
+        }()) {}
 };
 
 TEST_F(SmallRateLimitGatewayTest, UsesConfiguredRateLimit) {
-    const int client = connect_client();
+    const int client = connect_authenticated_client();
 
     send_bytes(client, "NEW 1 4000 BUY 10500 10\n");
     EXPECT_EQ(receive_line(client), "OK");

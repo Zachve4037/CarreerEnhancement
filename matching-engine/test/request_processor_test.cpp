@@ -39,6 +39,30 @@ TEST(RequestProcessor, Repeated_cancel_request_returns_cached_result) {
     EXPECT_EQ(processor.order_book().bid_level_count(), 0);
 }
 
+TEST(RequestProcessor, Account_cannot_cancel_another_accounts_order) {
+    RequestProcessor processor;
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 5, 1001}).accepted);
+
+    const auto result = processor.process(2, CancelOrder{101, 2002});
+    EXPECT_FALSE(result.accepted);
+    EXPECT_EQ(result.error, RequestError::AccountOwnershipViolation);
+    EXPECT_TRUE(processor.order_book().contains_order(101));
+}
+
+TEST(RequestProcessor, Account_cannot_replace_another_accounts_order) {
+    RequestProcessor processor;
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 5, 1001}).accepted);
+
+    const auto result = processor.process(
+        2, ReplaceOrder{101, NewOrder{102, Side::Buy, 99, 5, 2002}});
+    EXPECT_FALSE(result.accepted);
+    EXPECT_EQ(result.error, RequestError::AccountOwnershipViolation);
+    EXPECT_TRUE(processor.order_book().contains_order(101));
+    EXPECT_FALSE(processor.order_book().contains_order(102));
+}
+
 TEST(RequestProcessor, Repeated_replace_request_is_not_processed_twice) {
     RequestProcessor processor;
 

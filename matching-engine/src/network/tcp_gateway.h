@@ -2,46 +2,52 @@
 #define CPPFIRST_TCP_GATEWAY_H
 
 #include "../orderbook/request_processor.h"
+#include "token_bucket.h"
+
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
-#include <atomic>
+#include <memory>
+#include <unordered_map>
 
 struct RateLimitConfig {
-  double capacity{10.0};
-  double refill_rate{5.0};
+    double capacity{10.0};
+    double refill_rate{5.0};
 };
 
-class TcpGateway{
+struct GatewayConfig {
+    RateLimitConfig per_connection_rate_limit{10.0, 5.0};
+    RateLimitConfig per_account_rate_limit{50.0, 20.0};
+    // Prototype credential store. Supply secrets out-of-band; never commit them.
+    std::unordered_map<AccountId, std::string> account_credentials;
+    std::size_t max_connections{256};
+};
+
+class TcpGateway {
 public:
-  explicit TcpGateway(RequestProcessor& processor, std::uint16_t port = 9000, RateLimitConfig rate_limit = {});
-  // starts the server. this function runs until an error occurs
-  // or the process is interrupted
-  void run();
+    explicit TcpGateway(RequestProcessor& processor,
+                        std::uint16_t port = 9000,
+                        GatewayConfig config = {});
+    void run();
+    void stop() noexcept;
 
-  void stop() noexcept;
 private:
-  static constexpr std::size_t max_message_size = 4096;
+    RequestProcessor& processor_;
+    std::uint16_t port_;
+    GatewayConfig config_;
+    std::atomic<bool> stop_requested_{false};
+    RequestId next_request_id_{1};
+    std::unordered_map<AccountId, std::unique_ptr<TokenBucket>> account_limiters_;
 
-  RequestProcessor& processor_;
-  std::uint16_t port_;
-  RateLimitConfig rate_limit_;
+    static constexpr std::size_t max_message_size = 4096;
+    static constexpr std::size_t max_output_size = 64 * 1024;
 
-  RequestId next_requeist_id_{1};
-  std::atomic<bool> stop_requested_{false};
-
-  void handle_client(int client_fd);
-
-  [[nodiscard]]
-  bool process_line(int client_fd, const std::string& line);
-
-  [[nodiscard]]
-  static std::string make_response(
-    std::string_view line,
-    RequestProcessor& processor,
-    RequestId request_id);
-
-  [[nodiscard]]
-  static bool send_all(int socket_fd, std::string_view message);
+    [[nodiscard]] bool process_line(struct ClientSession& client,
+                                    const std::string& line);
+    [[nodiscard]] bool queue_response(struct ClientSession& client,
+                                      std::string response);
+    [[nodiscard]] bool flush_output(struct ClientSession& client);
 };
 
 #endif // CPPFIRST_TCP_GATEWAY_H
