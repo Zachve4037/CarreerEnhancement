@@ -61,6 +61,7 @@ inline void add_new_order(
   hash.add_byte(static_cast<std::uint8_t>(order.side));
   hash.add_u64(static_cast<std::uint64_t>(order.price));
   hash.add_u64(order.quantity);
+  hash.add_u64(order.account_id);
 }
 
 inline void add_request(
@@ -78,6 +79,7 @@ inline void add_request(
         } else if constexpr (std::is_same_v<T, CancelOrder>) {
           hash.add_byte(2U);
           hash.add_u64(command.id);
+          hash.add_u64(command.account_id);
 
         } else if constexpr (std::is_same_v<T, ReplaceOrder>) {
           hash.add_byte(3U);
@@ -96,7 +98,7 @@ inline std::uint64_t command_stream_checksum(
   Fnv1a64 hash;
 
   // Version/format marker.
-  hash.add_u64(0x4d454e47494e4531ULL);
+  hash.add_u64(0x4d454e47494e4532ULL);
 
   hash.add_u64(seed);
   hash.add_u64(records.size());
@@ -139,6 +141,7 @@ inline void add_book_snapshot(
         hash.add_u64(order.quantity);
         hash.add_u64(order.filled_quantity);
         hash.add_u64(order.sequence);
+        hash.add_u64(order.account_id);
 
         hash.add_byte(
             static_cast<std::uint8_t>(order.status));
@@ -158,7 +161,7 @@ inline std::uint64_t outcome_checksum(
   Fnv1a64 hash;
 
   // Outcome format/version marker.
-  hash.add_u64(0x4f5554434f4d4531ULL);
+  hash.add_u64(0x4f5554434f4d4532ULL);
 
   hash.add_u64(results.size());
 
@@ -173,6 +176,8 @@ inline std::uint64_t outcome_checksum(
     for (const auto &execution : result.executions) {
       hash.add_u64(execution.buy_order_id_);
       hash.add_u64(execution.sell_order_id_);
+      hash.add_u64(execution.buy_account_id_);
+      hash.add_u64(execution.sell_account_id_);
 
       hash.add_u64(
           static_cast<std::uint64_t>(

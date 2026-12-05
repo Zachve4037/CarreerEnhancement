@@ -2,7 +2,6 @@
 #include <benchmark/benchmark.h>
 #include <algorithm>
 #include <cstddef>
-#include <map>
 #include <optional>
 #include <random>
 #include <utility>

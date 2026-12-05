@@ -32,7 +32,8 @@ enum class RequestError {
     InvalidQuantity = 7,
     DuplicateOrderId = 8,
     UnknownOrder = 9,
-    ReplacementFailed = 10
+    ReplacementFailed = 10,
+    InvalidAccountId = 11
 };
 
 struct RequestResult {
@@ -181,6 +182,8 @@ private:
                 return RequestError::InvalidPrice;
             case ValidationError::InvalidQuantity:
                 return RequestError::InvalidQuantity;
+            case ValidationError::InvalidAccountId:
+                return RequestError::InvalidAccountId;
         }
 
         return RequestError::InvalidQuantity;
@@ -216,7 +219,8 @@ private:
             command.side,
             command.price,
             command.quantity,
-            next_order_sequence_);
+            next_order_sequence_,
+            command.account_id);
 
         auto executions = order_book_.process_order(order);
 
@@ -259,7 +263,8 @@ private:
             command.replacement.side,
             command.replacement.price,
             command.replacement.quantity,
-            next_order_sequence_);
+            next_order_sequence_,
+            command.replacement.account_id);
 
         auto executions = order_book_.replace_order(
             command.old_id,

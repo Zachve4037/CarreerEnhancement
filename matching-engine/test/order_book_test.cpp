@@ -4,7 +4,7 @@
 namespace {
 
 Order make_order(OrderId id, Side side, Price price, Quantity quantity,
-                 Sequence sequence = 1, AccountId account_id = 0) {
+                 Sequence sequence = 1, AccountId account_id = 1001) {
 
   return Order{id, side, price, quantity, sequence, account_id};
 }
@@ -12,7 +12,7 @@ Order make_order(OrderId id, Side side, Price price, Quantity quantity,
 OrderSnapshot make_snapshot_order(OrderId id, Side side, Price price,
                                   Quantity quantity, Quantity filled,
                                   Sequence sequence, OrderStatus status,
-                                  AccountId account_id = 0) {
+                                  AccountId account_id = 1001) {
 
   return OrderSnapshot{id,     side,     price,  quantity,
                        filled, sequence, status, account_id};
@@ -99,47 +99,47 @@ TEST(OrderBook, PriceCrossing4) {
 
 TEST(OrderBook, Aplly_fill_partially_filled) {
   OrderBook book;
-  Order order = Order(1, Side::Buy, 1, 10, 1);
+  Order order = Order(1, Side::Buy, 1, 10, 1, 1001);
   static_cast<void>(order.apply_fill(4));
   EXPECT_EQ(order.status, OrderStatus::PartiallyFilled);
 }
 
 TEST(OrderBook, Aplly_fill_filled) {
   OrderBook book;
-  Order order = Order(1, Side::Buy, 1, 10, 1);
+  Order order = Order(1, Side::Buy, 1, 10, 1, 1001);
   static_cast<void>(order.apply_fill(10));
   EXPECT_EQ(order.status, OrderStatus::Filled);
 }
 
 TEST(OrderBook, Aplly_fill_zero_quantity) {
   OrderBook book;
-  Order order = Order(1, Side::Buy, 1, 10, 1);
+  Order order = Order(1, Side::Buy, 1, 10, 1, 1001);
   EXPECT_FALSE(order.apply_fill(0));
 }
 
 TEST(OrderBook, Aplly_fill_overflow) {
   OrderBook book;
-  Order order = Order(1, Side::Buy, 1, 10, 1);
+  Order order = Order(1, Side::Buy, 1, 10, 1, 1001);
   EXPECT_FALSE(order.apply_fill(11));
 }
 
 TEST(OrderBook, Order_in_index_after_insert) {
   OrderBook book;
-  book.process_order(Order(101, Side::Buy, 1, 1, 1));
+  book.process_order(Order(101, Side::Buy, 1, 1, 1, 1001));
   EXPECT_TRUE(book.contains_order(101));
 }
 
 TEST(OrderBook, Order_in_index_after_partial_fill) {
   OrderBook book;
-  book.process_order(Order(101, Side::Sell, 100, 5, 1));
-  book.process_order(Order(102, Side::Buy, 100, 3, 2));
+  book.process_order(Order(101, Side::Sell, 100, 5, 1, 1001));
+  book.process_order(Order(102, Side::Buy, 100, 3, 2, 1001));
   EXPECT_TRUE(book.contains_order(101));
 }
 
 TEST(OrderBook, Id_disappear_after_fill) {
   OrderBook book;
-  Order order1(101, Side::Sell, 100, 5, 1);
-  Order order2(102, Side::Buy, 100, 5, 2);
+  Order order1(101, Side::Sell, 100, 5, 1, 1001);
+  Order order2(102, Side::Buy, 100, 5, 2, 1001);
   book.process_order(order1);
   EXPECT_TRUE(book.contains_order(101));
   book.process_order(order2);
@@ -148,7 +148,7 @@ TEST(OrderBook, Id_disappear_after_fill) {
 
 TEST(OrderBook, Cancel_an_existing_order) {
   OrderBook book;
-  Order order1(101, Side::Buy, 100, 5, 1);
+  Order order1(101, Side::Buy, 100, 5, 1, 1001);
   book.process_order(order1);
   EXPECT_TRUE(book.cancel_order(101));
 }
@@ -160,8 +160,8 @@ TEST(OrderBook, Cancel_nonexistent_order) {
 
 TEST(OrderBook, Cancel_one_of_two_orders_at_same_price) {
   OrderBook book;
-  Order order1(101, Side::Buy, 100, 5, 1);
-  Order order2(102, Side::Buy, 100, 5, 2);
+  Order order1(101, Side::Buy, 100, 5, 1, 1001);
+  Order order2(102, Side::Buy, 100, 5, 2, 1001);
   book.process_order(order1);
   book.process_order(order2);
   EXPECT_TRUE(book.cancel_order(101));
@@ -171,7 +171,7 @@ TEST(OrderBook, Cancel_one_of_two_orders_at_same_price) {
 
 TEST(OrderBook, Cancel_the_only_at_price_level) {
   OrderBook book;
-  Order order1(101, Side::Buy, 100, 5, 1);
+  Order order1(101, Side::Buy, 100, 5, 1, 1001);
   book.process_order(order1);
   EXPECT_EQ(book.bid_level_count(), 1);
   EXPECT_EQ(book.best_bid(), 100);
@@ -183,8 +183,8 @@ TEST(OrderBook, Cancel_the_only_at_price_level) {
 TEST(OrderBook, Cancel_updates_total_quantity) {
   OrderBook book;
 
-  book.process_order(Order(101, Side::Buy, 100, 5, 1));
-  book.process_order(Order(102, Side::Buy, 100, 8, 2));
+  book.process_order(Order(101, Side::Buy, 100, 5, 1, 1001));
+  book.process_order(Order(102, Side::Buy, 100, 8, 2, 1001));
   EXPECT_EQ(book.bid_level(100)->total_quantity, 13);
   EXPECT_TRUE(book.cancel_order(101));
   EXPECT_EQ(book.bid_level(100)->total_quantity, 8);
@@ -192,8 +192,8 @@ TEST(OrderBook, Cancel_updates_total_quantity) {
 
 TEST(OrderBook, Reject_duplicate_order_id) {
   OrderBook book;
-  book.process_order(Order(101, Side::Buy, 100, 5, 1));
-  book.process_order(Order(101, Side::Sell, 105, 5, 2));
+  book.process_order(Order(101, Side::Buy, 100, 5, 1, 1001));
+  book.process_order(Order(101, Side::Sell, 105, 5, 2, 1001));
   EXPECT_EQ(book.bid_level_count(), 1);
   EXPECT_EQ(book.ask_level_count(), 0);
 }
@@ -201,9 +201,9 @@ TEST(OrderBook, Reject_duplicate_order_id) {
 TEST(OrderBook, Successful_replacement) {
   OrderBook book;
 
-  book.process_order(Order(101, Side::Buy, 100, 10, 1));
+  book.process_order(Order(101, Side::Buy, 100, 10, 1, 1001));
 
-  auto result = book.replace_order(101, Order(102, Side::Buy, 99, 15, 2));
+  auto result = book.replace_order(101, Order(102, Side::Buy, 99, 15, 2, 1001));
 
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->empty());
@@ -219,7 +219,7 @@ TEST(OrderBook, Successful_replacement) {
 TEST(OrderBook, Replacement_of_nonexistent_order) {
   OrderBook book;
 
-  auto result = book.replace_order(101, Order(102, Side::Buy, 99, 15, 2));
+  auto result = book.replace_order(101, Order(102, Side::Buy, 99, 15, 2, 1001));
 
   EXPECT_FALSE(result.has_value());
   EXPECT_FALSE(book.contains_order(101));
@@ -230,9 +230,9 @@ TEST(OrderBook, Replacement_of_nonexistent_order) {
 TEST(OrderBook, Invalid_replacement_preserves_original) {
   OrderBook book;
 
-  book.process_order(Order(101, Side::Buy, 100, 10, 1));
+  book.process_order(Order(101, Side::Buy, 100, 10, 1, 1001));
 
-  auto result = book.replace_order(101, Order(102, Side::Buy, 0, 15, 2));
+  auto result = book.replace_order(101, Order(102, Side::Buy, 0, 15, 2, 1001));
 
   EXPECT_FALSE(result.has_value());
 
@@ -246,10 +246,10 @@ TEST(OrderBook, Invalid_replacement_preserves_original) {
 TEST(OrderBook, Duplicate_replacement_id_is_rejected) {
   OrderBook book;
 
-  book.process_order(Order(101, Side::Buy, 100, 10, 1));
-  book.process_order(Order(102, Side::Sell, 110, 5, 2));
+  book.process_order(Order(101, Side::Buy, 100, 10, 1, 1001));
+  book.process_order(Order(102, Side::Sell, 110, 5, 2, 1001));
 
-  auto result = book.replace_order(101, Order(102, Side::Buy, 99, 15, 3));
+  auto result = book.replace_order(101, Order(102, Side::Buy, 99, 15, 3, 1001));
 
   EXPECT_FALSE(result.has_value());
 
@@ -263,11 +263,11 @@ TEST(OrderBook, Duplicate_replacement_id_is_rejected) {
 TEST(OrderBook, Replacement_can_execute_immediately) {
   OrderBook book;
 
-  book.process_order(Order(102, Side::Sell, 100, 5, 1));
+  book.process_order(Order(102, Side::Sell, 100, 5, 1, 1001));
 
-  book.process_order(Order(101, Side::Buy, 90, 10, 2));
+  book.process_order(Order(101, Side::Buy, 90, 10, 2, 1001));
 
-  auto result = book.replace_order(101, Order(103, Side::Buy, 100, 5, 3));
+  auto result = book.replace_order(101, Order(103, Side::Buy, 100, 5, 3, 1001));
 
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->size(), 1);
@@ -484,6 +484,18 @@ TEST(OrderBook, ExecutionEventContainsBothAccountIds) {
 
   EXPECT_EQ(executions[0].buy_account_id_, 1001);
   EXPECT_EQ(executions[0].sell_account_id_, 2002);
+}
+
+TEST(OrderBookDeltaTest, RejectsAccountOwnershipChange) {
+  OrderBook book;
+  (void)book.process_order(make_order(1, Side::Buy, 100, 10, 1, 1001));
+  const auto before = book.snapshot();
+  const OrderBookDelta delta{
+      1, {UpdateOrder{make_snapshot_order(1, Side::Buy, 100, 10, 3, 1,
+                                         OrderStatus::PartiallyFilled, 2002)}}};
+
+  EXPECT_FALSE(book.apply_delta(delta));
+  EXPECT_EQ(book.snapshot(), before);
 }
 
 TEST(OrderBookRestoreTest, SnapshotPreservesAccountOwnership) {

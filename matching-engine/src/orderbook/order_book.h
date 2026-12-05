@@ -45,7 +45,7 @@ struct OrderSnapshot {
   Quantity filled_quantity;
   Sequence sequence;
   OrderStatus status;
-  OrderId account_id;
+  AccountId account_id;
 
   [[nodiscard]] Quantity remaining_quantity() const noexcept {
     return quantity - filled_quantity;
@@ -306,7 +306,7 @@ public:
     }
 
     const NewOrder command{replacement.id, replacement.side, replacement.price,
-                           replacement.quantity};
+                           replacement.quantity, replacement.account_id};
 
     if (validate(command).has_value()) {
       return std::nullopt;
@@ -506,10 +506,11 @@ public:
         Order &existing = *location.order_it;
 
         // An update must not change order identity,
-        // price, quantity, side or FIFO priority.
+        // account, price, quantity, side or FIFO priority.
         if (existing.side != saved.side || existing.price != saved.price ||
             existing.quantity != saved.quantity ||
-            existing.sequence != saved.sequence) {
+            existing.sequence != saved.sequence ||
+            existing.account_id != saved.account_id) {
           return false;
         }
 
@@ -606,7 +607,8 @@ private:
       for (const auto &order : level.orders) {
         level_snapshot.orders.push_back(
             OrderSnapshot{order.id, order.side, order.price, order.quantity,
-                          order.filled_quantity, order.sequence, order.status});
+                          order.filled_quantity, order.sequence, order.status,
+                          order.account_id});
       }
 
       out.push_back(std::move(level_snapshot));

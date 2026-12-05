@@ -37,6 +37,8 @@ const char *request_error_message(RequestError error) noexcept {
     return "UNKNOWN_ORDER";
   case RequestError::ReplacementFailed:
     return "REPLACEMENT_FAILED";
+  case RequestError::InvalidAccountId:
+    return "INVALID_ACCOUNT_ID";
   }
 
   return "UNKNOWN_ERROR";

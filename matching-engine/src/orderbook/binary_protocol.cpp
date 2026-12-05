@@ -61,6 +61,7 @@ void append_order(Bytes& bytes, const NewOrder& order) {
     bytes.push_back(order.side == Side::Buy ? 0 : 1);
     append_integer(bytes, std::bit_cast<std::uint64_t>(order.price), 8);
     append_integer(bytes, order.quantity, 8);
+    append_integer(bytes, order.account_id, 8);
 }
 
 NewOrder read_order(std::span<const std::uint8_t> frame, std::size_t& offset) {
@@ -68,12 +69,13 @@ NewOrder read_order(std::span<const std::uint8_t> frame, std::size_t& offset) {
     const auto side = frame[offset++] == 0 ? Side::Buy : Side::Sell;
     const auto price = std::bit_cast<Price>(read_integer(frame, offset, 8));
     const auto quantity = read_integer(frame, offset, 8);
-    return NewOrder{id, side, price, quantity};
+    const auto account_id = read_integer(frame, offset, 8);
+    return NewOrder{id, side, price, quantity, account_id};
 }
 
 bool valid_result(bool accepted, RequestError error, std::size_t execution_count) {
     const auto code = static_cast<unsigned>(error);
-    return code <= static_cast<unsigned>(RequestError::ReplacementFailed) &&
+    return code <= static_cast<unsigned>(RequestError::InvalidAccountId) &&
            accepted == (error == RequestError::None) &&
            (accepted || execution_count == 0);
 }
@@ -88,13 +90,13 @@ EncodeResult encode_command(const CommandRecord& command) {
     const auto* replace = std::get_if<ReplaceOrder>(&command.request);
     if (order) {
         type = MessageType::New;
-        payload_size = 41;
+        payload_size = 49;
     } else if (cancel) {
         type = MessageType::Cancel;
-        payload_size = 24;
+        payload_size = 32;
     } else if (replace) {
         type = MessageType::Replace;
-        payload_size = 49;
+        payload_size = 57;
         order = &replace->replacement;
     } else {
         return ProtocolError::InvalidValue;
@@ -107,6 +109,7 @@ EncodeResult encode_command(const CommandRecord& command) {
     append_integer(bytes, command.command_sequence, 8);
     if (cancel) {
         append_integer(bytes, cancel->id, 8);
+        append_integer(bytes, cancel->account_id, 8);
     } else {
         if (replace) {
             append_integer(bytes, replace->old_id, 8);
@@ -123,9 +126,9 @@ CommandDecodeResult decode_command(std::span<const std::uint8_t> frame) {
     const auto type = static_cast<MessageType>(frame[1]);
     std::size_t expected_size;
     switch (type) {
-    case MessageType::New: expected_size = 41; break;
-    case MessageType::Cancel: expected_size = 24; break;
-    case MessageType::Replace: expected_size = 49; break;
+    case MessageType::New: expected_size = 49; break;
+    case MessageType::Cancel: expected_size = 32; break;
+    case MessageType::Replace: expected_size = 57; break;
     default: return ProtocolError::UnknownMessageType;
     }
     if (frame.size() - header_size != expected_size) {
@@ -135,7 +138,9 @@ CommandDecodeResult decode_command(std::span<const std::uint8_t> frame) {
     const auto request_id = read_integer(frame, offset, 8);
     const auto sequence = read_integer(frame, offset, 8);
     if (type == MessageType::Cancel) {
-        return CommandRecord{request_id, sequence, CancelOrder{read_integer(frame, offset, 8)}};
+        const auto id = read_integer(frame, offset, 8);
+        const auto account_id = read_integer(frame, offset, 8);
+        return CommandRecord{request_id, sequence, CancelOrder{id, account_id}};
     }
     const auto old_id = type == MessageType::Replace ? read_integer(frame, offset, 8) : 0;
     if (frame[offset + 8] > 1) {
@@ -153,10 +158,10 @@ EncodeResult encode_event(const ResultEvent& event) {
     if (!valid_result(result.accepted, result.error, result.executions.size())) {
         return ProtocolError::InvalidValue;
     }
-    if (result.executions.size() > (std::numeric_limits<std::uint32_t>::max() - 18) / 32) {
+    if (result.executions.size() > (std::numeric_limits<std::uint32_t>::max() - 18) / 48) {
         return ProtocolError::FrameTooLarge;
     }
-    auto bytes = make_frame(MessageType::Result, 18 + result.executions.size() * 32);
+    auto bytes = make_frame(MessageType::Result, 18 + result.executions.size() * 48);
     append_integer(bytes, event.request_id, 8);
     append_integer(bytes, event.command_sequence, 8);
     bytes.push_back(result.accepted ? 1 : 0);
@@ -164,6 +169,8 @@ EncodeResult encode_event(const ResultEvent& event) {
     for (const auto& execution : result.executions) {
         append_integer(bytes, execution.buy_order_id_, 8);
         append_integer(bytes, execution.sell_order_id_, 8);
+        append_integer(bytes, execution.buy_account_id_, 8);
+        append_integer(bytes, execution.sell_account_id_, 8);
         append_integer(bytes, std::bit_cast<std::uint64_t>(execution.execution_price_), 8);
         append_integer(bytes, execution.executed_quantity_, 8);
     }
@@ -178,7 +185,7 @@ EventDecodeResult decode_event(std::span<const std::uint8_t> frame) {
         return ProtocolError::UnknownMessageType;
     }
     const auto payload_size = frame.size() - header_size;
-    if (payload_size < 18 || (payload_size - 18) % 32 != 0) {
+    if (payload_size < 18 || (payload_size - 18) % 48 != 0) {
         return ProtocolError::InvalidLength;
     }
     std::size_t offset = header_size;
@@ -186,7 +193,7 @@ EventDecodeResult decode_event(std::span<const std::uint8_t> frame) {
     const auto sequence = read_integer(frame, offset, 8);
     const auto accepted = frame[offset++];
     const auto error = static_cast<RequestError>(frame[offset++]);
-    const auto count = (payload_size - 18) / 32;
+    const auto count = (payload_size - 18) / 48;
     if (accepted > 1 || !valid_result(accepted == 1, error, count)) {
         return ProtocolError::InvalidValue;
     }
@@ -195,9 +202,17 @@ EventDecodeResult decode_event(std::span<const std::uint8_t> frame) {
     for (std::size_t index = 0; index < count; ++index) {
         const auto buy_id = read_integer(frame, offset, 8);
         const auto sell_id = read_integer(frame, offset, 8);
+        const auto buy_account_id = read_integer(frame, offset, 8);
+        const auto sell_account_id = read_integer(frame, offset, 8);
         const auto price = std::bit_cast<Price>(read_integer(frame, offset, 8));
         const auto quantity = read_integer(frame, offset, 8);
-        result.executions.push_back(ExecutionEvent{buy_id, sell_id, price, quantity});
+        result.executions.push_back(ExecutionEvent{
+            .buy_order_id_ = buy_id,
+            .sell_order_id_ = sell_id,
+            .buy_account_id_ = buy_account_id,
+            .sell_account_id_ = sell_account_id,
+            .execution_price_ = price,
+            .executed_quantity_ = quantity});
     }
     return ResultEvent{request_id, sequence, std::move(result)};
 }

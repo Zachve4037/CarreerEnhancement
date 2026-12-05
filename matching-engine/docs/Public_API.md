@@ -9,17 +9,20 @@ The binary command/result API is defined in [Binary_protocol.md](Binary_protocol
 
 ## Order manipulation
 *NEW 1 1 BUY 10500 10* - creates new order on account 1 with id 1 and put it to *BUY* side, wanting to buy with price 10500 and quantity 10
-There have to be exactly 5 tokens, when less -> *MissingArgument* / when more -> *UnexpectedArgumennt*
+NEW requires exactly 6 tokens: fewer produce *MissingArgument*, more produce *UnexpectedArgument*.
 *CANCEL 1 1* - cancel order on account 1 with id 1
 
 ### Table of tokens
 | Position | Meaning |
 | ------------- |:-------------:|
 | 1 | OrderCommand { NEW, CANCEL } - creating or cancelling order|
-| 2 | OrderId - must be greater than 0|
-| 3 | OrderSide { BUY / SELL } - assigning orders side|
-| 4 | OrderPrice - must be greater than 0|
-| 5 | OrderQuantity - cannot be equal to 0|
+| 2 | AccountId - must be greater than 0|
+| 3 | OrderId - must be greater than 0|
+| 4 | OrderSide { BUY / SELL } - assigning orders side|
+| 5 | OrderPrice - must be greater than 0|
+| 6 | OrderQuantity - cannot be equal to 0|
+
+CANCEL requires exactly 3 tokens: `CANCEL account_id order_id`.
 
 ### What is implemented
  * order insertion and matching

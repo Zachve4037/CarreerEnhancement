@@ -17,7 +17,7 @@ public:
   [[nodiscard]]
   ClientRequest next(const OrderBook &book) {
     const auto active_orders =
-        collect_active_order_ids(book.snapshot());
+        collect_active_orders(book.snapshot());
 
     const std::uint64_t operation =
         next_u64() % 100U;
@@ -33,19 +33,19 @@ public:
       return make_new_order();
     }
 
-    const OrderId selected =
+    const auto &selected =
         active_orders[
             static_cast<std::size_t>(
                 next_u64() %
                 active_orders.size())];
 
     if (operation < 82U) {
-      return CancelOrder{selected};
+      return CancelOrder{selected.id, selected.account_id};
     }
 
-    return ReplaceOrder{
-        selected,
-        make_new_order()};
+    auto replacement = make_new_order();
+    replacement.account_id = selected.account_id;
+    return ReplaceOrder{selected.id, replacement};
   }
 
 private:
@@ -81,22 +81,23 @@ private:
         next_order_id_++,
         side,
         price,
-        quantity};
+        quantity,
+        1 + next_u64() % 8U};
   }
 
   [[nodiscard]]
-  static std::vector<OrderId>
-  collect_active_order_ids(
+  static std::vector<OrderSnapshot>
+  collect_active_orders(
       const OrderBookSnapshot &snapshot) {
 
-    std::vector<OrderId> result;
+    std::vector<OrderSnapshot> result;
 
     const auto collect =
         [&result](const auto &levels) {
 
           for (const auto &level : levels) {
             for (const auto &order : level.orders) {
-              result.push_back(order.id);
+              result.push_back(order);
             }
           }
         };

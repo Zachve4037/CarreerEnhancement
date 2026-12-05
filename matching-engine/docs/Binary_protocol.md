@@ -1,4 +1,4 @@
-# Binary command/event protocol v1
+# Binary command/event protocol v2
 
 The text demo parses and validates `NEW` and `CANCEL`; it does not execute them.
 `RequestProcessor` executes new, cancel, and replace requests against a price/FIFO
@@ -11,7 +11,7 @@ It is a library boundary for callers, independent of the text demo and transport
 
 ## Representation
 
-All multibyte integers are little-endian. IDs, sequences, and quantities are
+All multibyte integers are little-endian. Order IDs, account IDs, sequences, and quantities are
 unsigned 64-bit integers. Prices are signed 64-bit two's-complement integers in
 the engine's existing price units. There is no native structure padding.
 
@@ -19,7 +19,7 @@ Every frame starts with this six-byte header:
 
 | Offset | Width | Field |
 | --- | --- | --- |
-| 0 | 1 | Version: `1` |
+| 0 | 1 | Version: `2` |
 | 1 | 1 | Message type |
 | 2 | 4 | Payload length, excluding header |
 
@@ -38,12 +38,12 @@ initially. A retry must retain both its original ID and sequence.
 
 | Type | Command | Remaining payload fields | Payload bytes | Total bytes |
 | --- | --- | --- | --- | --- |
-| 1 | New | `id:u64, side:u8, price:i64, quantity:u64` | 41 | 47 |
-| 2 | Cancel | `id:u64` | 24 | 30 |
-| 3 | Replace | `old_id:u64, id:u64, side:u8, price:i64, quantity:u64` | 49 | 55 |
+| 1 | New | `id:u64, side:u8, price:i64, quantity:u64, account_id:u64` | 49 | 55 |
+| 2 | Cancel | `id:u64, account_id:u64` | 32 | 38 |
+| 3 | Replace | `old_id:u64, id:u64, side:u8, price:i64, quantity:u64, account_id:u64` | 57 | 63 |
 
 Side codes are `0=Buy`, `1=Sell`. Replacement fields describe the new order.
-Zero IDs, zero sequences, nonpositive prices, and zero quantities remain
+Zero order/account IDs, zero sequences, nonpositive prices, and zero quantities remain
 representable: business validation and sequencing belong to `RequestProcessor`,
 which produces the same rejections as direct calls. Unknown side codes are
 malformed protocol values and do not reach the processor.
@@ -54,13 +54,17 @@ Type `4` contains one whole request result, including all fills in matching orde
 
 `request_id:u64, command_sequence:u64, accepted:u8, error:u8, executions...`
 
-Each execution is `buy_order_id:u64, sell_order_id:u64, price:i64, quantity:u64`
-(32 bytes). The count is `(payload_length - 18) / 32`; the payload must be at least
+Each execution is `buy_order_id:u64, sell_order_id:u64, buy_account_id:u64,
+sell_account_id:u64, price:i64, quantity:u64`
+(48 bytes). The count is `(payload_length - 18) / 48`; the payload must be at least
 18 bytes with an integral number of executions. An event without fills is 24
 bytes including the header. `accepted` is exactly 0 or 1; acceptance requires
 error 0, rejection requires a nonzero error and no executions. Retries return
 the cached fills; consumers must deduplicate by request identity when necessary.
 The event sequence identifies the submitted command, not a separate fill sequence.
+
+Version 2 preserves account IDs in every command and execution. Version 1 frames
+are rejected as unsupported because their layouts omit these fields.
 
 Stable error codes:
 
@@ -77,10 +81,13 @@ Stable error codes:
 | 8 | DuplicateOrderId |
 | 9 | UnknownOrder |
 | 10 | ReplacementFailed |
+| 11 | InvalidAccountId |
 
 Encoding rejects unknown sides, unknown error codes, inconsistent results, and
 event payloads exceeding the 32-bit length field. Existing codes and layouts
 must retain their meaning; incompatible changes require a new protocol version.
+Replay input and outcome checksums also include account IDs and use v2 format
+markers, so checksums from recordings made before this change differ.
 
 ## Calling the codec
 

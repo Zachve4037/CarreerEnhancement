@@ -112,12 +112,14 @@ return Command{command};
             return CommandError::InvalidInteger;
         }
 
-        const CancelOrder command{id};
+        const CancelOrder command{id, account_id};
 
         if (const auto error = validate(command)) {
             switch (*error) {
             case ValidationError::InvalidOrderId:
                 return CommandError::InvalidOrderId;
+            case ValidationError::InvalidAccountId:
+                return CommandError::InvalidAccountId;
             default:
                 break;
             }

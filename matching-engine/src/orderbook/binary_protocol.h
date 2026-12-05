@@ -11,7 +11,7 @@
 
 namespace binary_protocol {
 
-inline constexpr std::uint8_t version = 1;
+inline constexpr std::uint8_t version = 2;
 inline constexpr std::size_t header_size = 6;
 
 enum class ProtocolError {

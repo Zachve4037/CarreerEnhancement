@@ -4,7 +4,7 @@
 namespace {
 Order make_order(OrderId id, Side side, Price price, Quantity quantity,
                  Sequence sequence) {
-  return Order{id, side, price, quantity, sequence};
+  return Order{id, side, price, quantity, sequence, 1001};
 }
 
 void initialize_subscriber(const OrderBookPublisher &publisher,
@@ -39,6 +39,8 @@ TEST(OrderBookSubscriberTest, AppliesNormalUpdates) {
   EXPECT_EQ(subscriber.on_delta(*delta), SubscriberResult::Applied);
   EXPECT_EQ(subscriber.last_sequence(), 1);
   EXPECT_EQ(subscriber.book().snapshot(), publisher.book().snapshot());
+  ASSERT_NE(subscriber.book().find_order(1), nullptr);
+  EXPECT_EQ(subscriber.book().find_order(1)->account_id, 1001);
 }
 
 TEST(OrderBookSubscriberTest, DetectsDroppedMessage) {

@@ -107,6 +107,55 @@ TEST(
       recording.records.size());
 }
 
+TEST(ReplayLog, AccountChangesAlterEachCommandChecksum) {
+  const std::vector<ClientRequest> commands{
+      NewOrder{1, Side::Buy, 100, 5, 1001},
+      CancelOrder{1, 1001},
+      ReplaceOrder{1, NewOrder{2, Side::Buy, 99, 5, 1001}}};
+
+  for (auto command : commands) {
+    const auto before = replay_log::command_stream_checksum(42, {{1, 1, command}});
+    std::visit([](auto &request) {
+      if constexpr (requires { request.account_id; }) {
+        request.account_id = 2002;
+      } else {
+        request.replacement.account_id = 2002;
+      }
+    }, command);
+    EXPECT_NE(replay_log::command_stream_checksum(42, {{1, 1, command}}), before);
+  }
+}
+
+TEST(ReplayLog, ChangedAccountIsDetectedBeforeReplay) {
+  auto recording = make_recording(67890, 200);
+  ++std::get<NewOrder>(recording.records.front().request).account_id;
+  const auto report = replay_log::Replayer::replay_and_validate(recording);
+  EXPECT_EQ(report.error, replay_log::ReplayError::InputChecksumMismatch);
+  EXPECT_TRUE(report.results.empty());
+}
+
+TEST(ReplayLog, OutcomeChecksumIncludesExecutionAndSnapshotAccounts) {
+  RequestProcessor processor;
+  ASSERT_TRUE(processor.process(1, NewOrder{1, Side::Sell, 100, 5, 2002}).accepted);
+  auto result = processor.process(2, NewOrder{2, Side::Buy, 100, 3, 1001});
+  ASSERT_TRUE(result.accepted);
+  ASSERT_EQ(result.executions.size(), 1);
+  const auto original = replay_log::outcome_checksum({result}, processor);
+
+  ++result.executions[0].buy_account_id_;
+  EXPECT_NE(replay_log::outcome_checksum({result}, processor), original);
+  --result.executions[0].buy_account_id_;
+  ++result.executions[0].sell_account_id_;
+  EXPECT_NE(replay_log::outcome_checksum({result}, processor), original);
+
+  RequestProcessor first;
+  RequestProcessor second;
+  ASSERT_TRUE(first.process(1, NewOrder{1, Side::Buy, 100, 5, 1001}).accepted);
+  ASSERT_TRUE(second.process(1, NewOrder{1, Side::Buy, 100, 5, 2002}).accepted);
+  EXPECT_NE(replay_log::outcome_checksum({}, first),
+            replay_log::outcome_checksum({}, second));
+}
+
 TEST(
     ReplayLog,
     ChangedSeedIsDetectedBeforeReplay) {
