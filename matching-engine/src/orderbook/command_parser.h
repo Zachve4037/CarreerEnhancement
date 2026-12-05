@@ -15,7 +15,9 @@ enum class CommandError {
   InvalidOrderId,
   InvalidSide,
   InvalidPrice,
-  InvalidQuantity
+  InvalidQuantity,
+  InvalidAccountId,
+  Empty
 };
 
 using Command = std::variant<NewOrder, CancelOrder>;

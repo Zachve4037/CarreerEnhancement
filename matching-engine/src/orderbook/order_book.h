@@ -25,6 +25,8 @@ struct PriceLevel {
 struct ExecutionEvent {
   OrderId buy_order_id_;
   OrderId sell_order_id_;
+  AccountId buy_account_id_;
+  AccountId sell_account_id_;
   Price execution_price_;
   Quantity executed_quantity_;
 };
@@ -43,6 +45,7 @@ struct OrderSnapshot {
   Quantity filled_quantity;
   Sequence sequence;
   OrderStatus status;
+  OrderId account_id;
 
   [[nodiscard]] Quantity remaining_quantity() const noexcept {
     return quantity - filled_quantity;
@@ -184,8 +187,13 @@ public:
         incoming.side == Side::Buy ? incoming.id : resting.id;
     const OrderId sell_id =
         incoming.side == Side::Sell ? incoming.id : resting.id;
+    const AccountId buy_account_id =
+        incoming.side == Side::Buy ? incoming.account_id : resting.account_id;
+    const AccountId sell_account_id =
+        incoming.side == Side::Sell ? incoming.account_id : resting.account_id;
 
-    return ExecutionEvent{buy_id, sell_id, resting.price, executed_quantity};
+    return ExecutionEvent{buy_id,          sell_id,       buy_account_id,
+                          sell_account_id, resting.price, executed_quantity};
   }
 
   [[nodiscard]] std::vector<ExecutionEvent> match_order(Order &incoming) {
@@ -380,7 +388,7 @@ public:
           }
 
           Order order{saved_order.id, saved_order.side, saved_order.price,
-                      saved_order.quantity, saved_order.sequence};
+                      saved_order.quantity, saved_order.sequence, saved_order.account_id};
 
           order.filled_quantity = saved_order.filled_quantity;
           order.status = saved_order.status;
@@ -447,7 +455,7 @@ public:
         }
 
         Order order{saved.id, saved.side, saved.price, saved.quantity,
-                    saved.sequence};
+                    saved.sequence, saved.account_id};
 
         order.filled_quantity = saved.filled_quantity;
         order.status = saved.status;
@@ -567,6 +575,16 @@ public:
     order_index_.swap(candidate.order_index_);
 
     return true;
+  }
+
+  [[nodiscard]] const Order* find_order(OrderId id) const noexcept {
+    const auto index_it = order_index_.find(id);
+
+    if (index_it == order_index_.end()) {
+      return nullptr;
+    }
+
+    return &(*index_it->second.order_it);
   }
 
 private:

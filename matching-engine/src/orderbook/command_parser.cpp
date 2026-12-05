@@ -40,69 +40,75 @@ CommandResult parse_command(std::string_view input) {
     }
 
     if (tokens[0] == "NEW") {
-        if (tokens.size() < 5) {
-            return CommandError::MissingArgument;
-        }
+        if (tokens.size() < 6) {
+    return CommandError::MissingArgument;
+}
 
-        if (tokens.size() > 5) {
-            return CommandError::UnexpectedArgument;
-        }
+if (tokens.size() > 6) {
+    return CommandError::UnexpectedArgument;
+}
 
-        OrderId id{};
-        Price price{};
-        Quantity quantity{};
+AccountId account_id{};
+OrderId id{};
+Price price{};
+Quantity quantity{};
 
-        if (!parse_integer(tokens[1], id)) {
-            return CommandError::InvalidInteger;
-        }
+if (!parse_integer(tokens[1], account_id) ||
+    !parse_integer(tokens[2], id)) {
+    return CommandError::InvalidInteger;
+}
 
-        Side side;
-        if (tokens[2] == "BUY") {
-            side = Side::Buy;
-        } else if (tokens[2] == "SELL") {
-            side = Side::Sell;
-        } else {
-            return CommandError::InvalidSide;
-        }
+Side side;
+if (tokens[3] == "BUY") {
+    side = Side::Buy;
+} else if (tokens[3] == "SELL") {
+    side = Side::Sell;
+} else {
+    return CommandError::InvalidSide;
+}
 
-        if (!parse_integer(tokens[3], price)) {
-            return CommandError::InvalidInteger;
-        }
+if (!parse_integer(tokens[4], price)) {
+    return CommandError::InvalidInteger;
+}
 
-        if (!parse_integer(tokens[4], quantity)) {
-            return CommandError::InvalidInteger;
-        }
+if (!parse_integer(tokens[5], quantity)) {
+    return CommandError::InvalidInteger;
+}
 
-        const NewOrder command{id, side, price, quantity};
+const NewOrder command{id, side, price, quantity, account_id};
 
-        if (const auto error = validate(command)) {
-            switch (*error) {
-            case ValidationError::InvalidOrderId:
-                return CommandError::InvalidOrderId;
-            case ValidationError::InvalidSide:
-                return CommandError::InvalidSide;
-            case ValidationError::InvalidPrice:
-                return CommandError::InvalidPrice;
-            case ValidationError::InvalidQuantity:
-                return CommandError::InvalidQuantity;
-            }
-        }
+if (const auto error = validate(command)) {
+    switch (*error) {
+    case ValidationError::InvalidOrderId:
+        return CommandError::InvalidOrderId;
+    case ValidationError::InvalidAccountId:
+        return CommandError::InvalidAccountId;
+    case ValidationError::InvalidSide:
+        return CommandError::InvalidSide;
+    case ValidationError::InvalidPrice:
+        return CommandError::InvalidPrice;
+    case ValidationError::InvalidQuantity:
+        return CommandError::InvalidQuantity;
+    }
+}
 
-        return Command{command};
+return Command{command};
     }
 
     if (tokens[0] == "CANCEL") {
-        if (tokens.size() < 2) {
+        if (tokens.size() < 3) {
             return CommandError::MissingArgument;
         }
 
-        if (tokens.size() > 2) {
+        if (tokens.size() > 3) {
             return CommandError::UnexpectedArgument;
         }
 
         OrderId id{};
+        AccountId account_id{};
 
-        if (!parse_integer(tokens[1], id)) {
+        if (!parse_integer(tokens[1], account_id) ||
+            !parse_integer(tokens[2], id)) {
             return CommandError::InvalidInteger;
         }
 
@@ -143,6 +149,12 @@ const char* error_message(CommandError error) noexcept {
         return "Price must be greater than zero";
     case CommandError::InvalidQuantity:
         return "Quantity must be greater than zero";
+    case CommandError::InvalidAccountId:
+        return "Account ID must be greater than zero";
+    case CommandError::Empty:
+        return "Unknown error!!!";
+    default:
+        return "SHOULDN'T HAVE GOT HERE";
     }
 
     return "Unknown error";

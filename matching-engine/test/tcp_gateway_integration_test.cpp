@@ -174,7 +174,7 @@ protected:
 TEST_F(TcpGatewayIntegrationTest, AcceptsValidOrder) {
   const int client = connect_client();
 
-  send_bytes(client, "NEW 1 BUY 10500 10\n");
+  send_bytes(client, "NEW 1 1 BUY 10500 10\n");
 
   EXPECT_EQ(receive_line(client), "OK");
 
@@ -184,8 +184,8 @@ TEST_F(TcpGatewayIntegrationTest, AcceptsValidOrder) {
 TEST_F(TcpGatewayIntegrationTest, ProcessesMultipleCommandsOnOneConnection) {
   const int client = connect_client();
 
-  send_bytes(client, "NEW 1 BUY 10500 10\n"
-                     "CANCEL 1\n");
+  send_bytes(client, "NEW 1 1 BUY 10500 10\n"
+                     "CANCEL 1 1\n");
 
   EXPECT_EQ(receive_line(client), "OK");
   EXPECT_EQ(receive_line(client), "OK");
@@ -196,7 +196,7 @@ TEST_F(TcpGatewayIntegrationTest, ProcessesMultipleCommandsOnOneConnection) {
 TEST_F(TcpGatewayIntegrationTest, HandlesCommandSplitAcrossMultipleWrites) {
   const int client = connect_client();
 
-  send_bytes(client, "NEW 1 BUY ");
+  send_bytes(client, "NEW 1 1 BUY ");
   std::this_thread::sleep_for(20ms);
 
   send_bytes(client, "10500 10\n");
@@ -226,7 +226,7 @@ TEST_F(TcpGatewayIntegrationTest, HandlesClientDisconnectAndReconnect) {
 
   const int second_client = connect_client();
 
-  send_bytes(second_client, "NEW 2 SELL 10600 5\n");
+  send_bytes(second_client, "NEW 1 2 SELL 10600 5\n");
 
   EXPECT_EQ(receive_line(second_client), "OK");
 
@@ -275,8 +275,9 @@ TEST_F(TcpGatewayIntegrationTest, HandlesBurstOfConcurrentClients) {
 
         const auto request_start = std::chrono::steady_clock::now();
 
-        const std::string command =
-            "NEW " + std::to_string(1000 + i) + " BUY 10500 10\n";
+        const std::string command = "NEW " + std::to_string(1000 + i) + " " +
+                                    std::to_string(2000 + i) +
+                                    " BUY 10500 10\n";
 
         send_bytes(client, command);
         responses[i] = receive_line(client);
@@ -346,7 +347,7 @@ TEST_F(TcpGatewayIntegrationTest, SlowClientBlocksOtherClients) {
   // but deliberately does not finish it.
   const int slow_client = connect_client();
 
-  send_bytes(slow_client, "NEW 5000 BUY ");
+  send_bytes(slow_client, "NEW 1 5000 BUY ");
 
   // Give the server time to enter recv() again,
   // waiting for the rest of the command.
@@ -355,7 +356,7 @@ TEST_F(TcpGatewayIntegrationTest, SlowClientBlocksOtherClients) {
   // Client B connects and sends a complete command.
   const int normal_client = connect_client();
 
-  send_bytes(normal_client, "NEW 5001 BUY 10500 10\n");
+  send_bytes(normal_client, "NEW 1 5001 BUY 10500 10\n");
 
   // Check whether B receives anything while A is still connected.
   pollfd client_poll{};

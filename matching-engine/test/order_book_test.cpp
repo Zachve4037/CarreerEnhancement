@@ -4,14 +4,18 @@
 namespace {
 
 Order make_order(OrderId id, Side side, Price price, Quantity quantity,
-                 Sequence sequence = 1) {
-  return Order{id, side, price, quantity, sequence};
+                 Sequence sequence = 1, AccountId account_id = 0) {
+
+  return Order{id, side, price, quantity, sequence, account_id};
 }
 
 OrderSnapshot make_snapshot_order(OrderId id, Side side, Price price,
                                   Quantity quantity, Quantity filled,
-                                  Sequence sequence, OrderStatus status) {
-  return OrderSnapshot{id, side, price, quantity, filled, sequence, status};
+                                  Sequence sequence, OrderStatus status,
+                                  AccountId account_id = 0) {
+
+  return OrderSnapshot{id,     side,     price,  quantity,
+                       filled, sequence, status, account_id};
 }
 
 } // namespace
@@ -345,175 +349,155 @@ TEST(OrderBookRestoreTest, RejectsOrderWithWrongPrice) {
 }
 
 TEST(OrderBookDeltaTest, AddsOrder) {
-    OrderBook book;
+  OrderBook book;
 
-    OrderBookDelta delta{
-        1,
-        {
-            AddOrder{
-                make_snapshot_order(
-                    1, Side::Buy, 100, 10, 0, 1, OrderStatus::Open)
-            }
-        }
-    };
+  OrderBookDelta delta{1,
+                       {AddOrder{make_snapshot_order(1, Side::Buy, 100, 10, 0,
+                                                     1, OrderStatus::Open)}}};
 
-    EXPECT_TRUE(book.apply_delta(delta));
-    EXPECT_TRUE(book.contains_order(1));
+  EXPECT_TRUE(book.apply_delta(delta));
+  EXPECT_TRUE(book.contains_order(1));
 
-    const auto* level = book.bid_level(100);
+  const auto *level = book.bid_level(100);
 
-    ASSERT_NE(level, nullptr);
-    EXPECT_EQ(level->total_quantity, 10);
-    EXPECT_EQ(level->order_count, 1);
+  ASSERT_NE(level, nullptr);
+  EXPECT_EQ(level->total_quantity, 10);
+  EXPECT_EQ(level->order_count, 1);
 }
 
 TEST(OrderBookDeltaTest, UpdatesPartiallyFilledOrder) {
-    OrderBook book;
+  OrderBook book;
 
-    const auto result =
-        book.process_order(make_order(1, Side::Buy, 100, 10));
-    (void)result;
+  const auto result = book.process_order(make_order(1, Side::Buy, 100, 10));
+  (void)result;
 
-    OrderBookDelta delta{
-        1,
-        {
-            UpdateOrder{
-                make_snapshot_order(
-                    1,
-                    Side::Buy,
-                    100,
-                    10,
-                    4,
-                    1,
-                    OrderStatus::PartiallyFilled)
-            }
-        }
-    };
+  OrderBookDelta delta{
+      1,
+      {UpdateOrder{make_snapshot_order(1, Side::Buy, 100, 10, 4, 1,
+                                       OrderStatus::PartiallyFilled)}}};
 
-    EXPECT_TRUE(book.apply_delta(delta));
+  EXPECT_TRUE(book.apply_delta(delta));
 
-    const auto* level = book.bid_level(100);
+  const auto *level = book.bid_level(100);
 
-    ASSERT_NE(level, nullptr);
-    EXPECT_EQ(level->total_quantity, 6);
-    EXPECT_EQ(level->order_count, 1);
+  ASSERT_NE(level, nullptr);
+  EXPECT_EQ(level->total_quantity, 6);
+  EXPECT_EQ(level->order_count, 1);
 
-    const auto snapshot = book.snapshot();
+  const auto snapshot = book.snapshot();
 
-    ASSERT_EQ(snapshot.bids.size(), 1);
-    ASSERT_EQ(snapshot.bids[0].orders.size(), 1);
+  ASSERT_EQ(snapshot.bids.size(), 1);
+  ASSERT_EQ(snapshot.bids[0].orders.size(), 1);
 
-    EXPECT_EQ(snapshot.bids[0].orders[0].filled_quantity, 4);
-    EXPECT_EQ(
-        snapshot.bids[0].orders[0].status,
-        OrderStatus::PartiallyFilled);
+  EXPECT_EQ(snapshot.bids[0].orders[0].filled_quantity, 4);
+  EXPECT_EQ(snapshot.bids[0].orders[0].status, OrderStatus::PartiallyFilled);
 }
 
 TEST(OrderBookDeltaTest, RemovesOrder) {
-    OrderBook book;
+  OrderBook book;
 
-    const auto result =
-        book.process_order(make_order(1, Side::Buy, 100, 10));
-    (void)result;
+  const auto result = book.process_order(make_order(1, Side::Buy, 100, 10));
+  (void)result;
 
-    OrderBookDelta delta{
-        1,
-        {
-            RemoveOrder{1}
-        }
-    };
+  OrderBookDelta delta{1, {RemoveOrder{1}}};
 
-    EXPECT_TRUE(book.apply_delta(delta));
-    EXPECT_FALSE(book.contains_order(1));
-    EXPECT_EQ(book.bid_level_count(), 0);
+  EXPECT_TRUE(book.apply_delta(delta));
+  EXPECT_FALSE(book.contains_order(1));
+  EXPECT_EQ(book.bid_level_count(), 0);
 }
 
 TEST(OrderBookDeltaTest, AppliesMultipleOperationsInOrder) {
-    OrderBook book;
+  OrderBook book;
 
-    const auto result =
-        book.process_order(make_order(1, Side::Buy, 100, 10));
-    (void)result;
+  const auto result = book.process_order(make_order(1, Side::Buy, 100, 10));
+  (void)result;
 
-    OrderBookDelta delta{
-        1,
-        {
-            UpdateOrder{
-                make_snapshot_order(
-                    1, Side::Buy, 100, 10, 3, 1,
-                    OrderStatus::PartiallyFilled)
-            },
-            AddOrder{
-                make_snapshot_order(
-                    2, Side::Buy, 100, 5, 0, 2,
-                    OrderStatus::Open)
-            }
-        }
-    };
+  OrderBookDelta delta{
+      1,
+      {UpdateOrder{make_snapshot_order(1, Side::Buy, 100, 10, 3, 1,
+                                       OrderStatus::PartiallyFilled)},
+       AddOrder{make_snapshot_order(2, Side::Buy, 100, 5, 0, 2,
+                                    OrderStatus::Open)}}};
 
-    EXPECT_TRUE(book.apply_delta(delta));
+  EXPECT_TRUE(book.apply_delta(delta));
 
-    const auto* level = book.bid_level(100);
+  const auto *level = book.bid_level(100);
 
-    ASSERT_NE(level, nullptr);
-    EXPECT_EQ(level->total_quantity, 12);
-    EXPECT_EQ(level->order_count, 2);
+  ASSERT_NE(level, nullptr);
+  EXPECT_EQ(level->total_quantity, 12);
+  EXPECT_EQ(level->order_count, 2);
 
-    const auto snapshot = book.snapshot();
+  const auto snapshot = book.snapshot();
 
-    ASSERT_EQ(snapshot.bids.size(), 1);
-    ASSERT_EQ(snapshot.bids[0].orders.size(), 2);
+  ASSERT_EQ(snapshot.bids.size(), 1);
+  ASSERT_EQ(snapshot.bids[0].orders.size(), 2);
 
-    EXPECT_EQ(snapshot.bids[0].orders[0].id, 1);
-    EXPECT_EQ(snapshot.bids[0].orders[1].id, 2);
+  EXPECT_EQ(snapshot.bids[0].orders[0].id, 1);
+  EXPECT_EQ(snapshot.bids[0].orders[1].id, 2);
 }
 
 TEST(OrderBookDeltaTest, RejectsInvalidDeltaWithoutChangingBook) {
-    OrderBook book;
+  OrderBook book;
 
-    const auto result =
-        book.process_order(make_order(1, Side::Buy, 100, 10));
-    (void)result;
+  const auto result = book.process_order(make_order(1, Side::Buy, 100, 10));
+  (void)result;
 
-    const auto before = book.snapshot();
+  const auto before = book.snapshot();
 
-    OrderBookDelta delta{
-        1,
-        {
-            AddOrder{
-                make_snapshot_order(
-                    2, Side::Buy, 100, 5, 0, 2, OrderStatus::Open)
-            },
-            RemoveOrder{999}
-        }
-    };
+  OrderBookDelta delta{1,
+                       {AddOrder{make_snapshot_order(2, Side::Buy, 100, 5, 0, 2,
+                                                     OrderStatus::Open)},
+                        RemoveOrder{999}}};
 
-    EXPECT_FALSE(book.apply_delta(delta));
+  EXPECT_FALSE(book.apply_delta(delta));
 
-    EXPECT_EQ(book.snapshot(), before);
-    EXPECT_FALSE(book.contains_order(2));
-    EXPECT_TRUE(book.contains_order(1));
+  EXPECT_EQ(book.snapshot(), before);
+  EXPECT_FALSE(book.contains_order(2));
+  EXPECT_TRUE(book.contains_order(1));
 }
 
 TEST(OrderBookDeltaTest, RejectsDuplicateAddWithoutChangingBook) {
-    OrderBook book;
+  OrderBook book;
 
-    const auto result =
-        book.process_order(make_order(1, Side::Buy, 100, 10));
-    (void)result;
+  const auto result = book.process_order(make_order(1, Side::Buy, 100, 10));
+  (void)result;
 
-    const auto before = book.snapshot();
+  const auto before = book.snapshot();
 
-    OrderBookDelta delta{
-        1,
-        {
-            AddOrder{
-                make_snapshot_order(
-                    1, Side::Buy, 100, 5, 0, 2, OrderStatus::Open)
-            }
-        }
-    };
+  OrderBookDelta delta{1,
+                       {AddOrder{make_snapshot_order(1, Side::Buy, 100, 5, 0, 2,
+                                                     OrderStatus::Open)}}};
 
-    EXPECT_FALSE(book.apply_delta(delta));
-    EXPECT_EQ(book.snapshot(), before);
+  EXPECT_FALSE(book.apply_delta(delta));
+  EXPECT_EQ(book.snapshot(), before);
+}
+
+TEST(OrderBook, ExecutionEventContainsBothAccountIds) {
+  OrderBook book;
+
+  book.process_order(Order{1, Side::Sell, 100, 10, 1, 2002});
+
+  const auto executions =
+      book.process_order(Order{2, Side::Buy, 100, 5, 2, 1001});
+
+  ASSERT_EQ(executions.size(), 1);
+
+  EXPECT_EQ(executions[0].buy_account_id_, 1001);
+  EXPECT_EQ(executions[0].sell_account_id_, 2002);
+}
+
+TEST(OrderBookRestoreTest, SnapshotPreservesAccountOwnership) {
+  OrderBook original;
+
+  original.process_order(Order{1, Side::Buy, 100, 10, 1, 1001});
+
+  const auto saved = original.snapshot();
+
+  OrderBook restored;
+  ASSERT_TRUE(restored.restore(saved));
+
+  const Order *order = restored.find_order(1);
+
+  ASSERT_NE(order, nullptr);
+  EXPECT_EQ(order->account_id, 1001);
 }

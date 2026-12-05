@@ -1,7 +1,3 @@
-//
-// Created by zachvem on 26-Nov-26.
-//
-
 #ifndef CPPFIRST_TCP_GATEWAY_H
 #define CPPFIRST_TCP_GATEWAY_H
 
