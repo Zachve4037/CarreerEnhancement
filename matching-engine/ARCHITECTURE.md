@@ -752,12 +752,20 @@ account identity to the session and rejects commands that name a different
 account. `RequestProcessor` also enforces order ownership for cancel and
 replace operations.
 
-Network I/O is multiplexed, while matching-state mutation remains serialized
-on the event-loop thread. This is intentional: the order book, request cache,
-command history, and sequence counters form one ordered state machine. If the
-processor is later moved to a worker, requests should enter a bounded ordered
-queue and the processor must remain single-writer unless its state model is
-redesigned for concurrency.
+Network I/O and matching-state mutation now run on separate threads. The gateway
+event loop authenticates, parses, rate-limits and submits each valid command to
+a bounded FIFO request queue using non-blocking admission. A dedicated matching
+worker is the only thread that calls `RequestProcessor::process()`. This keeps
+the order book, request cache, audit history and sequence counters under one
+single-writer owner while allowing the gateway to continue servicing sockets.
+
+The worker publishes completions through a bounded completion queue and signals
+an `eventfd` watched by the gateway's `poll()` loop. A full request queue produces
+`ERROR SERVER_BUSY` immediately; the gateway event loop never waits for queue
+capacity. Per-connection logical IDs prevent a completion from being routed to
+a new client if the operating system reuses a socket descriptor. Per-client
+response sequence numbers preserve wire response order even when a later
+request is rejected immediately while an earlier request is still queued.
 
 ## Deterministic pre-trade risk controls and audit events
 
@@ -785,11 +793,19 @@ rotation and recovery remain future work.
 
 ## Bounded queue, risk policy and audit trail
 
-A reusable `BoundedQueue<T>` component now provides non-blocking `try_push`,
-blocking consumer-side `wait_pop`, FIFO ordering and close-and-drain semantics.
-It is currently a tested infrastructure component; the TCP gateway still calls
-`RequestProcessor` on its event-loop thread. A dedicated matching worker and
-completion routing are the next integration stage.
+A reusable `BoundedQueue<T>` component provides non-blocking `try_push`,
+blocking `wait_push` for the worker-to-gateway completion channel, blocking
+consumer-side `wait_pop`, FIFO ordering and close-and-drain semantics. The TCP
+gateway submits requests with `try_push`; it never blocks for request capacity.
+A dedicated `MatchingWorker` consumes requests and exclusively owns calls to
+`RequestProcessor::process()`. Completions are returned through a second bounded
+queue and an `eventfd` notification integrated into `poll()`.
+
+Graceful shutdown closes request admission, lets accepted requests drain, and
+keeps the gateway event loop alive to consume completions. The worker's
+completion producer may block if its bounded result queue is full; the event loop
+continues draining it. This is deliberate backpressure on the worker side, not
+on the shared network event loop.
 
 The processor applies maximum order-size and projected account-position limits.
 Projected exposure includes filled net position plus outstanding same-side order
@@ -802,4 +818,6 @@ business and risk rejections. Events are ordered by command sequence and contain
 no wall-clock timestamp. The audit vector is currently in-memory only. Replay
 recordings checksum the risk configuration and replay reconstructs the same audit
 events when supplied with the same commands and limits. Transport-level
-authentication, parsing and rate-limit failures are outside the processor audit.
+authentication, parsing, rate-limit and request-queue-full (`SERVER_BUSY`)
+rejections are outside the processor audit because they never enter the
+processor's ordered command stream.

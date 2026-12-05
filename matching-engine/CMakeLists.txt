@@ -2,11 +2,14 @@ cmake_minimum_required(VERSION 3.20)
 
 project(MatchingEngine LANGUAGES CXX)
 
+option(MATCHING_ENGINE_BUILD_TESTS "Build GoogleTest-based test targets" ON)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 enable_testing()
+find_package(Threads REQUIRED)
 
 # Reusable order-book and command-parsing implementation.
 add_library(matching_engine_orderbook STATIC
@@ -51,10 +54,14 @@ add_executable(matching_engine_network
     src/network/tcp_gateway.h
     src/network/token_bucket.h
     src/network/bounded_queue.h
+    src/network/matching_worker.cpp
+    src/network/matching_worker.h
 )
 
 target_link_libraries(matching_engine_network
-    PRIVATE matching_engine_orderbook
+    PRIVATE matching_engine_orderbook Threads::Threads
 )
 
-add_subdirectory(test)
+if(MATCHING_ENGINE_BUILD_TESTS)
+    add_subdirectory(test)
+endif()

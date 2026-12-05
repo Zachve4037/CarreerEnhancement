@@ -59,8 +59,13 @@ signed 64-bit position representation.
   including authentication and malformed commands; the account bucket applies
   after authentication.
 - Account-level buckets survive disconnects for the lifetime of the gateway process.
-- The matching engine's mutable order-book state is still processed on one event-loop thread. This preserves deterministic command ordering and avoids unsynchronized access; it does not mean one client connection monopolizes the gateway.
-- Output is buffered per client and bounded to prevent a slow reader from causing unbounded memory growth.
+- The gateway event loop handles socket I/O, authentication, parsing and ingress rate limits. It submits valid requests to a bounded FIFO request queue without waiting for capacity.
+- A dedicated single matching worker is the only thread that calls `RequestProcessor::process()`. It preserves one ordered mutation path for the order book, request cache, audit history and sequence counters.
+- The default request queue capacity is 1,024 and can be changed through `GatewayConfig::request_queue_capacity`. A full queue returns `ERROR SERVER_BUSY`; the gateway never blocks waiting for request-queue space.
+- Worker completions are transferred through a bounded completion queue. Linux `eventfd` wakes the gateway's `poll()` loop when results are ready.
+- Each connection has a logical client ID independent of its socket descriptor. Responses are also sequenced per connection, so an immediate overload rejection cannot overtake an earlier request still being processed.
+- On graceful shutdown, the gateway stops accepting new work, closes the request queue, drains already accepted requests and routes their completions. Final socket writes are best-effort so a client that stops reading cannot prevent server shutdown.
+- Output and out-of-order pending responses are bounded per client to prevent a slow reader from causing unbounded memory growth.
 
 ## Audit and deterministic rejection records
 
@@ -69,8 +74,9 @@ It records each in-order processor command, including business and risk
 rejections, with request ID, command sequence, account ID, payload and result.
 Retries with the same request ID and payload return the cached result without
 creating a second audit entry. Transport-level failures (authentication,
-malformed framing and gateway token-bucket rejection) occur before the
-processor and are not part of this deterministic command audit.
+malformed framing, gateway token-bucket rejection and `SERVER_BUSY` queue
+admission rejection) occur before the processor and are not part of this
+deterministic command audit.
 
 The audit log is currently in memory only. It is not a durable compliance log.
 A production-grade implementation would need append-only persistence, recovery,
@@ -78,11 +84,26 @@ retention, access controls and tamper-evidence. Replay recordings now include
 the risk configuration in their input checksum; replay with different limits is
 rejected as a configuration/input mismatch.
 
+## Building without downloading GoogleTest
+
+The project builds tests by default. On an offline machine, configure only the
+production targets with:
+
+```bash
+cmake -S . -B build -DMATCHING_ENGINE_BUILD_TESTS=OFF
+cmake --build build -j$(nproc)
+```
+
+To build the complete project and tests when GoogleTest can be fetched, use the
+default option or set `-DMATCHING_ENGINE_BUILD_TESTS=ON`.
+
 ## Current limitations / next work
 
 - Credentials are configured in memory and authentication is not encrypted; use TLS and a secure credential store before deployment.
 - Account rate-limit state is in-memory and resets on process restart.
 - The account credential map is static for the gateway lifetime; account provisioning/rotation is not implemented.
-- `poll()` is suitable for this prototype and moderate connection counts; a larger deployment may need `epoll`/`io_uring` and explicit connection lifecycle/metrics.
+- `poll()` and Linux `eventfd` are suitable for this Linux prototype and moderate connection counts; a larger deployment may need `epoll`/`io_uring` and explicit connection lifecycle/metrics.
 - Request IDs are assigned by the gateway process, not supplied by clients. Durable idempotency across restarts is not implemented.
-- The processor remains single-thread-owned. If processing is moved to worker threads, commands must pass through an ordered bounded queue and processor state must not be accessed concurrently.
+- There is intentionally one matching worker. Adding more workers would require partitioning or redesigning the order-book state and its global sequencing semantics; simply increasing thread count would be unsafe.
+- The completion queue can backpressure the matching worker if the gateway cannot drain results. This does not block the gateway event loop on request admission, but sustained slow-client pressure still needs operational policies and metrics.
+- The in-memory audit log and request cache currently grow for the lifetime of the processor; durable storage and retention/compaction remain future work.

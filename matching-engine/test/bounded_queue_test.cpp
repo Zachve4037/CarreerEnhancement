@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -92,4 +93,41 @@ TEST(BoundedQueueTest, MultipleProducersAndConsumersTransferAllItems) {
     for (auto& consumer : consumers) consumer.join();
 
     EXPECT_EQ(consumed.load(), producer_count * items_per_producer);
+}
+
+
+TEST(BoundedQueueTest, BlockingProducerWakesWhenConsumerFreesCapacity) {
+    BoundedQueue<int> queue(1);
+    ASSERT_TRUE(queue.try_push(1));
+
+    std::atomic<bool> pushed{false};
+    std::thread producer([&] {
+        pushed.store(queue.wait_push(2));
+    });
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_FALSE(pushed.load());
+    EXPECT_EQ(queue.wait_pop(), 1);
+    producer.join();
+
+    EXPECT_TRUE(pushed.load());
+    EXPECT_EQ(queue.wait_pop(), 2);
+}
+
+TEST(BoundedQueueTest, ClosingQueueWakesBlockedProducer) {
+    BoundedQueue<int> queue(1);
+    ASSERT_TRUE(queue.try_push(1));
+
+    std::atomic<bool> pushed{true};
+    std::thread producer([&] {
+        pushed.store(queue.wait_push(2));
+    });
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    queue.close();
+    producer.join();
+
+    EXPECT_FALSE(pushed.load());
+    EXPECT_EQ(queue.wait_pop(), 1);
+    EXPECT_FALSE(queue.wait_pop().has_value());
 }

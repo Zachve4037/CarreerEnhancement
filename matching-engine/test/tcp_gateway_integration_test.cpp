@@ -464,6 +464,11 @@ TEST(TcpGatewayConfigurationTest, RejectsInvalidRateLimitConfiguration) {
     invalid_refill.account_credentials.emplace(1, "secret");
     invalid_refill.per_account_rate_limit = RateLimitConfig{10.0, -1.0};
     EXPECT_THROW(TcpGateway(processor, 9000, invalid_refill), std::invalid_argument);
+
+    GatewayConfig invalid_queue_capacity;
+    invalid_queue_capacity.account_credentials.emplace(1, "secret");
+    invalid_queue_capacity.request_queue_capacity = 0;
+    EXPECT_THROW(TcpGateway(processor, 9000, invalid_queue_capacity), std::invalid_argument);
 }
 
 class AccountRateLimitGatewayTest : public TcpGatewayIntegrationTest {
@@ -525,4 +530,69 @@ TEST_F(SmallRateLimitGatewayTest, UsesConfiguredRateLimit) {
     EXPECT_EQ(receive_line(client), "ERROR RATE_LIMIT_EXCEEDED");
 
     ::close(client);
+}
+class OneSlotQueueGatewayTest : public TcpGatewayIntegrationTest {
+protected:
+    OneSlotQueueGatewayTest()
+        : TcpGatewayIntegrationTest([] {
+            GatewayConfig config;
+            config.per_connection_rate_limit = RateLimitConfig{1000.0, 0.0};
+            config.per_account_rate_limit = RateLimitConfig{1000.0, 0.0};
+            config.account_credentials.emplace(1, "test-secret-1");
+            config.request_queue_capacity = 1;
+            return config;
+        }()) {}
+};
+
+TEST_F(OneSlotQueueGatewayTest, PreservesResponseOrderWhenRequestQueueIsFull) {
+    const int client = connect_authenticated_client();
+
+    std::string batch;
+    constexpr int command_count = 100;
+    for (int i = 0; i < command_count; ++i) {
+        // The first request creates the order. Subsequent requests either
+        // encounter queue overload or deterministic duplicate-order rejection.
+        batch += "NEW 1 99001 BUY 10500 1\n";
+    }
+    send_bytes(client, batch);
+
+    int accepted = 0;
+    int busy = 0;
+    int duplicate = 0;
+    for (int i = 0; i < command_count; ++i) {
+        const std::string response = receive_line(client);
+        if (response == "OK") ++accepted;
+        else if (response == "ERROR SERVER_BUSY") ++busy;
+        else if (response == "ERROR DUPLICATE_ORDER_ID") ++duplicate;
+        else ADD_FAILURE() << "Unexpected response: " << response;
+
+        if (i == 0) {
+            EXPECT_EQ(response, "OK")
+                << "A later immediate overload response overtook the first queued request";
+        }
+    }
+
+    EXPECT_EQ(accepted, 1);
+    EXPECT_EQ(accepted + busy + duplicate, command_count);
+    ::close(client);
+}
+
+TEST_F(TcpGatewayIntegrationTest, HalfClosedClientStillReceivesQueuedResponses) {
+    const int client = connect_authenticated_client();
+    send_bytes(client, "NEW 1 99002 BUY 10500 1\n");
+    ASSERT_EQ(::shutdown(client, SHUT_WR), 0);
+
+    EXPECT_EQ(receive_line(client), "OK");
+    ::close(client);
+}
+
+TEST_F(TcpGatewayIntegrationTest, DisconnectedClientCompletionIsNotSentToNextClient) {
+    const int first = connect_authenticated_client();
+    send_bytes(first, "NEW 1 99003 BUY 10500 1\n");
+    ::close(first);
+
+    const int second = connect_authenticated_client();
+    send_bytes(second, "NEW 1 99004 BUY 10500 1\n");
+    EXPECT_EQ(receive_line(second), "OK");
+    ::close(second);
 }

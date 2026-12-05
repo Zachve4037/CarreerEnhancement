@@ -7,8 +7,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <memory>
+#include <string>
 #include <unordered_map>
 
 struct RateLimitConfig {
@@ -22,6 +22,7 @@ struct GatewayConfig {
     // Prototype credential store. Supply secrets out-of-band; never commit them.
     std::unordered_map<AccountId, std::string> account_credentials;
     std::size_t max_connections{256};
+    std::size_t request_queue_capacity{1024};
 };
 
 class TcpGateway {
@@ -38,15 +39,19 @@ private:
     GatewayConfig config_;
     std::atomic<bool> stop_requested_{false};
     RequestId next_request_id_{1};
+    std::uint64_t next_client_id_{1};
+    class MatchingWorker* worker_{nullptr};
     std::unordered_map<AccountId, std::unique_ptr<TokenBucket>> account_limiters_;
 
     static constexpr std::size_t max_message_size = 4096;
     static constexpr std::size_t max_output_size = 64 * 1024;
 
     [[nodiscard]] bool process_line(struct ClientSession& client,
-                                    const std::string& line);
-    [[nodiscard]] bool queue_response(struct ClientSession& client,
-                                      std::string response);
+                                    const std::string& line,
+                                    std::uint64_t client_sequence);
+    [[nodiscard]] bool queue_ordered_response(struct ClientSession& client,
+                                              std::uint64_t client_sequence,
+                                              std::string response);
     [[nodiscard]] bool flush_output(struct ClientSession& client);
 };
 
