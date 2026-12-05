@@ -32,6 +32,7 @@ target_link_libraries(command_parser_test
 add_executable(tcp_gateway_integration_test
     tcp_gateway_integration_test.cpp
     ../src/network/tcp_gateway.cpp
+        token_bucket_test.cpp
 )
 
 target_link_libraries(tcp_gateway_integration_test

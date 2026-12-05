@@ -376,3 +376,59 @@ TEST_F(TcpGatewayIntegrationTest, SlowClientBlocksOtherClients) {
 
   ::close(normal_client);
 }
+
+
+TEST_F(TcpGatewayIntegrationTest, EnforcesPerConnectionRateLimit) {
+  const int client = connect_client();
+
+  // Consume all 10 initial tokens.
+  for (int i = 0; i < 10; ++i) {
+    const std::string command =
+        "NEW 1 " + std::to_string(1000 + i) +
+        " BUY 10500 10\n";
+
+    send_bytes(client, command);
+    EXPECT_EQ(receive_line(client), "OK");
+  }
+
+  // The eleventh immediate message must be rejected.
+  send_bytes(client, "NEW 1 1010 BUY 10500 10\n");
+
+  EXPECT_EQ(receive_line(client), "ERROR RATE_LIMIT_EXCEEDED");
+
+  // Wait for at least one token to be replenished.
+  std::this_thread::sleep_for(250ms);
+
+  send_bytes(client, "NEW 1 1011 BUY 10500 10\n");
+
+  EXPECT_EQ(receive_line(client), "OK");
+
+  ::close(client);
+}
+
+TEST_F(TcpGatewayIntegrationTest, MalformedMessagesConsumeRateLimitTokens) {
+  const int client = connect_client();
+
+  // Nine valid messages consume nine tokens.
+  for (int i = 0; i < 9; ++i) {
+    const std::string command =
+        "NEW 1 " + std::to_string(3000 + i) +
+        " BUY 10500 10\n";
+
+    send_bytes(client, command);
+    EXPECT_EQ(receive_line(client), "OK");
+  }
+
+  // The malformed command consumes the tenth token.
+  send_bytes(client, "INVALID COMMAND\n");
+
+  EXPECT_TRUE(
+      receive_line(client).starts_with("ERROR PARSE_ERROR:"));
+
+  // No tokens remain.
+  send_bytes(client, "NEW 1 3010 BUY 10500 10\n");
+
+  EXPECT_EQ(receive_line(client), "ERROR RATE_LIMIT_EXCEEDED");
+
+  ::close(client);
+}

@@ -2,6 +2,7 @@
 
 #include "../../../src/7_week_networking_and_protocol_framing/frame.h"
 #include "../orderbook/command_parser.h"
+#include "token_bucket.h"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -129,49 +130,64 @@ void TcpGateway::run() {
 }
 
 void TcpGateway::handle_client(int client_fd) {
-  char buffer[1024];
-  std::string pending_data;
+    char buffer[1024];
+    std::string pending_data;
 
-  while (true) {
-    const ssize_t received = ::recv(client_fd, buffer, sizeof(buffer), 0);
+    // Each client connection gets its own independent rate limit.
+    TokenBucket rate_limiter{10.0, 5.0};
 
-    if (received == 0) {
-      // the client disconnected normally
-      return;
-    }
+    while (true) {
+        const ssize_t received =
+            ::recv(client_fd, buffer, sizeof(buffer), 0);
 
-    if (received < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return;
-    }
-
-    for (ssize_t i = 0; i < received; ++i) {
-      const char character = buffer[i];
-
-      if (character == '\n') {
-        if (!pending_data.empty() && pending_data.back() == '\r') {
-          pending_data.pop_back();
+        if (received == 0) {
+            return;
         }
 
-        if (!process_line(client_fd, pending_data)) {
-          return;
+        if (received < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return;
         }
 
-        pending_data.clear();
-        continue;
-      }
+        for (ssize_t i = 0; i < received; ++i) {
+            const char character = buffer[i];
 
-      pending_data.push_back(character);
+            if (character == '\n') {
+                if (!pending_data.empty() && pending_data.back() == '\r') {
+                    pending_data.pop_back();
+                }
 
-      if (pending_data.size() > max_message_size) {
-        (void)send_all(client_fd, "ERROR MESSAGE_TOO_LONG\n");
-        return;
-      }
+                // Every complete message consumes a token,
+                // including messages that later fail parsing.
+                if (!rate_limiter.try_consume()) {
+                    if (!send_all(client_fd, "ERROR RATE_LIMIT_EXCEEDED\n")) {
+                        return;
+                    }
+
+                    pending_data.clear();
+                    continue;
+                }
+
+                if (!process_line(client_fd, pending_data)) {
+                    return;
+                }
+
+                pending_data.clear();
+                continue;
+            }
+
+            pending_data.push_back(character);
+
+            if (pending_data.size() > max_message_size) {
+                (void)send_all(client_fd, "ERROR MESSAGE_TOO_LONG\n");
+                return;
+            }
+        }
     }
-  }
 }
+
 
 bool TcpGateway::process_line(int client_fd, const std::string &line) {
   const CommandResult parsed = parse_command(line);

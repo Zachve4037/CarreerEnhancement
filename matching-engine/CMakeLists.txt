@@ -48,6 +48,7 @@ target_link_libraries(matching_engine_demo
 add_executable(matching_engine_network
     src/tcp_gateway_main.cpp
     src/network/tcp_gateway.cpp
+        src/network/token_bucket.h
 )
 
 target_link_libraries(matching_engine_network
