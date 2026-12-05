@@ -1,10 +1,11 @@
-# Binary command/event protocol v2
+# Binary command/event protocol v3
 
 The text demo parses and validates `NEW` and `CANCEL`; it does not execute them.
 `RequestProcessor` executes new, cancel, and replace requests against a price/FIFO
 order book. It caches results by request ID, enforces command sequence order,
-and records in-order requests, including business rejections. Replay reconstructs
-the book from these records and checks deterministic outcomes.
+and records in-order requests, including business and risk rejections. Replay
+reconstructs the book from these records and checks deterministic outcomes
+under the same configured risk limits.
 
 The binary codec uses these existing `CommandRecord` and `RequestResult` types.
 It is a library boundary for callers, independent of the text demo and transport.
@@ -19,7 +20,7 @@ Every frame starts with this six-byte header:
 
 | Offset | Width | Field |
 | --- | --- | --- |
-| 0 | 1 | Version: `2` |
+| 0 | 1 | Version: `3` |
 | 1 | 1 | Message type |
 | 2 | 4 | Payload length, excluding header |
 
@@ -82,12 +83,19 @@ Stable error codes:
 | 9 | UnknownOrder |
 | 10 | ReplacementFailed |
 | 11 | InvalidAccountId |
+| 12 | AccountOwnershipViolation |
+| 13 | MaxOrderSizeExceeded |
+| 14 | PositionLimitExceeded |
+
+Protocol version 3 adds deterministic pre-trade risk rejection codes. Version 2
+peers must not be assumed to understand these new result codes.
 
 Encoding rejects unknown sides, unknown error codes, inconsistent results, and
 event payloads exceeding the 32-bit length field. Existing codes and layouts
 must retain their meaning; incompatible changes require a new protocol version.
-Replay input and outcome checksums also include account IDs and use v2 format
-markers, so checksums from recordings made before this change differ.
+Replay recordings also checksum the configured risk limits. The recording-input
+and outcome checksum markers were advanced to v3, so checksums from earlier
+recordings differ and must not be mixed with this format.
 
 ## Calling the codec
 

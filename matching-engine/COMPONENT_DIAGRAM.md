@@ -44,6 +44,14 @@ flowchart TB
     ME --> S
 ```
 
+## Implementation status
+
+The bounded queue is implemented and unit-tested as a reusable component, but
+the current TCP gateway still invokes the processor on its event-loop thread.
+The queue-to-matching-worker connection shown above is the next architecture
+stage, not a claim that the gateway is already asynchronous at the matching
+layer.
+
 ## Responsibilities
 
 ### Event Producers

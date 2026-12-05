@@ -380,3 +380,186 @@ TEST(RequestProcessor, Account_change_is_a_different_retry_payload) {
         EXPECT_EQ(processor.order_book().snapshot(), before);
     }
 }
+
+
+// ------------------------------------------------------------
+// Pre-trade risk controls and deterministic audit events
+// ------------------------------------------------------------
+
+TEST(RequestProcessorRiskTest, RejectsOrderAboveConfiguredMaximumSize) {
+    RequestProcessor processor(RiskConfig{5, 20});
+
+    const auto result = processor.process(
+        1, NewOrder{101, Side::Buy, 100, 6, 1001});
+
+    EXPECT_FALSE(result.accepted);
+    EXPECT_EQ(result.error, RequestError::MaxOrderSizeExceeded);
+    EXPECT_FALSE(processor.order_book().contains_order(101));
+}
+
+TEST(RequestProcessorRiskTest, EnforcesLongPositionIncludingRestingBuyOrders) {
+    RequestProcessor processor(RiskConfig{10, 15});
+
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 10, 1001}).accepted);
+
+    const auto result = processor.process(
+        2, NewOrder{102, Side::Buy, 99, 6, 1001});
+
+    EXPECT_FALSE(result.accepted);
+    EXPECT_EQ(result.error, RequestError::PositionLimitExceeded);
+    EXPECT_FALSE(processor.order_book().contains_order(102));
+}
+
+TEST(RequestProcessorRiskTest, EnforcesShortPositionIncludingRestingSellOrders) {
+    RequestProcessor processor(RiskConfig{10, 15});
+
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Sell, 100, 10, 1001}).accepted);
+
+    const auto result = processor.process(
+        2, NewOrder{102, Side::Sell, 101, 6, 1001});
+
+    EXPECT_FALSE(result.accepted);
+    EXPECT_EQ(result.error, RequestError::PositionLimitExceeded);
+}
+
+TEST(RequestProcessorRiskTest, FilledQuantityMovesPositionButRemainingOrderStillConsumesRisk) {
+    RequestProcessor processor(RiskConfig{10, 10});
+
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 10, 1001}).accepted);
+    ASSERT_TRUE(processor.process(
+        2, NewOrder{201, Side::Sell, 100, 4, 2002}).accepted);
+
+    EXPECT_EQ(processor.position(1001), 4);
+    EXPECT_EQ(processor.position(2002), -4);
+
+    // Account 1001 has position +4 and six remaining buy units: its total
+    // potential long exposure is still 10, so another unit would exceed it.
+    const auto rejected = processor.process(
+        3, NewOrder{102, Side::Buy, 99, 1, 1001});
+    EXPECT_FALSE(rejected.accepted);
+    EXPECT_EQ(rejected.error, RequestError::PositionLimitExceeded);
+
+    // Build the equivalent short-side case: account 3003 rests a sell order
+    // of 10, then account 4004 buys 4, leaving six sell units open.
+    ASSERT_TRUE(processor.process(
+        4, NewOrder{301, Side::Sell, 110, 10, 3003}).accepted);
+    ASSERT_TRUE(processor.process(
+        5, NewOrder{401, Side::Buy, 110, 4, 4004}).accepted);
+    EXPECT_EQ(processor.position(3003), -4);
+    const auto seller_rejected = processor.process(
+        6, NewOrder{302, Side::Sell, 111, 1, 3003});
+    EXPECT_FALSE(seller_rejected.accepted);
+    EXPECT_EQ(seller_rejected.error, RequestError::PositionLimitExceeded);
+}
+
+TEST(RequestProcessorRiskTest, CancelReleasesOpenOrderRisk) {
+    RequestProcessor processor(RiskConfig{10, 10});
+
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 10, 1001}).accepted);
+    ASSERT_TRUE(processor.process(
+        2, CancelOrder{101, 1001}).accepted);
+
+    const auto next = processor.process(
+        3, NewOrder{102, Side::Buy, 100, 10, 1001});
+    EXPECT_TRUE(next.accepted);
+}
+
+TEST(RequestProcessorRiskTest, ReplaceExcludesOldOrderFromPositionProjection) {
+    RequestProcessor processor(RiskConfig{10, 10});
+
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 10, 1001}).accepted);
+
+    const auto replaced = processor.process(
+        2, ReplaceOrder{101, NewOrder{102, Side::Buy, 99, 10, 1001}});
+
+    EXPECT_TRUE(replaced.accepted);
+    EXPECT_FALSE(processor.order_book().contains_order(101));
+    EXPECT_TRUE(processor.order_book().contains_order(102));
+}
+
+TEST(RequestProcessorAuditTest, RecordsDeterministicRiskRejection) {
+    RequestProcessor processor(RiskConfig{5, 20});
+    const ClientRequest request = NewOrder{101, Side::Buy, 100, 6, 1001};
+
+    const auto first = processor.process(5001, request);
+    const auto retry = processor.process(5001, request);
+
+    EXPECT_FALSE(first.accepted);
+    EXPECT_FALSE(retry.accepted);
+    EXPECT_EQ(first.error, RequestError::MaxOrderSizeExceeded);
+    EXPECT_EQ(retry.error, RequestError::MaxOrderSizeExceeded);
+    ASSERT_EQ(processor.audit_log().size(), 1U);
+
+    const auto& event = processor.audit_log().front();
+    EXPECT_EQ(event.request_id, 5001U);
+    EXPECT_EQ(event.command_sequence, 1U);
+    EXPECT_EQ(event.account_id, 1001U);
+    EXPECT_FALSE(event.result.accepted);
+    EXPECT_EQ(event.result.error, RequestError::MaxOrderSizeExceeded);
+}
+
+TEST(RequestProcessorAuditTest, AuditSequenceIncludesAcceptedAndRejectedCommands) {
+    RequestProcessor processor(RiskConfig{5, 20});
+
+    const auto rejected = processor.process(
+        1, NewOrder{101, Side::Buy, 100, 6, 1001});
+    const auto accepted = processor.process(
+        2, NewOrder{102, Side::Buy, 100, 5, 1001});
+
+    EXPECT_FALSE(rejected.accepted);
+    EXPECT_TRUE(accepted.accepted);
+    ASSERT_EQ(processor.audit_log().size(), 2U);
+    EXPECT_EQ(processor.audit_log()[0].command_sequence, 1U);
+    EXPECT_EQ(processor.audit_log()[1].command_sequence, 2U);
+    EXPECT_EQ(processor.audit_log()[0].result.error,
+              RequestError::MaxOrderSizeExceeded);
+    EXPECT_TRUE(processor.audit_log()[1].result.accepted);
+}
+
+TEST(RequestProcessorRiskTest, RejectsInvalidRiskConfiguration) {
+    EXPECT_THROW((RequestProcessor(RiskConfig{0, 10})), std::invalid_argument);
+    EXPECT_THROW((RequestProcessor(RiskConfig{11, 10})), std::invalid_argument);
+}
+
+
+TEST(RequestProcessorAuditTest, ReplayReproducesRiskRejectionAndAuditOrdering) {
+    const RiskConfig limits{5, 10};
+    RequestProcessor original(limits);
+    ASSERT_FALSE(original.process(
+        1, NewOrder{101, Side::Buy, 100, 6, 1001}).accepted);
+    ASSERT_TRUE(original.process(
+        2, NewOrder{102, Side::Buy, 100, 5, 1001}).accepted);
+
+    RequestProcessor replayed(limits);
+    const auto replay_results = replayed.replay(original.history());
+
+    ASSERT_EQ(replay_results.size(), 2U);
+    EXPECT_FALSE(replay_results[0].accepted);
+    EXPECT_EQ(replay_results[0].error, RequestError::MaxOrderSizeExceeded);
+    EXPECT_TRUE(replay_results[1].accepted);
+    ASSERT_EQ(replayed.audit_log().size(), 2U);
+    EXPECT_EQ(replayed.audit_log()[0].command_sequence, 1U);
+    EXPECT_EQ(replayed.audit_log()[1].command_sequence, 2U);
+    EXPECT_EQ(replayed.audit_log()[0].result.error,
+              original.audit_log()[0].result.error);
+    EXPECT_EQ(replayed.order_book().snapshot(), original.order_book().snapshot());
+}
+
+TEST(RequestProcessorRiskTest, AppliesMaximumOrderSizeToReplacement) {
+    RequestProcessor processor(RiskConfig{5, 10});
+    ASSERT_TRUE(processor.process(
+        1, NewOrder{101, Side::Buy, 100, 5, 1001}).accepted);
+
+    const auto result = processor.process(
+        2, ReplaceOrder{101, NewOrder{102, Side::Buy, 99, 6, 1001}});
+
+    EXPECT_FALSE(result.accepted);
+    EXPECT_EQ(result.error, RequestError::MaxOrderSizeExceeded);
+    EXPECT_TRUE(processor.order_book().contains_order(101));
+    EXPECT_FALSE(processor.order_book().contains_order(102));
+}

@@ -10,6 +10,9 @@ FetchContent_MakeAvailable(googletest)
 
 find_package(Threads REQUIRED)
 
+add_executable(bounded_queue_test bounded_queue_test.cpp)
+target_link_libraries(bounded_queue_test PRIVATE GTest::gtest_main Threads::Threads)
+
 # Existing unit tests.
 add_executable(command_parser_test
     command_parser_test.cpp
@@ -45,4 +48,5 @@ target_link_libraries(tcp_gateway_integration_test
 include(GoogleTest)
 
 gtest_discover_tests(command_parser_test)
+gtest_discover_tests(bounded_queue_test)
 gtest_discover_tests(tcp_gateway_integration_test)

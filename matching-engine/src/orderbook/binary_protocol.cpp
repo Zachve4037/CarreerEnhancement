@@ -75,7 +75,7 @@ NewOrder read_order(std::span<const std::uint8_t> frame, std::size_t& offset) {
 
 bool valid_result(bool accepted, RequestError error, std::size_t execution_count) {
     const auto code = static_cast<unsigned>(error);
-    return code <= static_cast<unsigned>(RequestError::InvalidAccountId) &&
+    return code <= static_cast<unsigned>(RequestError::PositionLimitExceeded) &&
            accepted == (error == RequestError::None) &&
            (accepted || execution_count == 0);
 }

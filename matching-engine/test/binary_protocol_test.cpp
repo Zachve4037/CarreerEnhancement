@@ -34,7 +34,7 @@ void expect_same_result(const RequestResult& actual, const RequestResult& expect
 
 TEST(BinaryProtocol, CommandWireFixtures) {
     const Bytes expected_new{
-        2, 1, 49, 0, 0, 0,
+        3, 1, 49, 0, 0, 0,
         8, 7, 6, 5, 4, 3, 2, 1,
         2, 0, 0, 0, 0, 0, 0, 0,
         3, 0, 0, 0, 0, 0, 0, 0, 1,
@@ -46,7 +46,7 @@ TEST(BinaryProtocol, CommandWireFixtures) {
     EXPECT_EQ(std::get<CommandRecord>(decode_command(expected_new)).request, order.request);
 
     const Bytes expected_cancel{
-        2, 2, 32, 0, 0, 0,
+        3, 2, 32, 0, 0, 0,
         1, 0, 0, 0, 0, 0, 0, 0,
         2, 0, 0, 0, 0, 0, 0, 0,
         3, 0, 0, 0, 0, 0, 0, 0,
@@ -55,7 +55,7 @@ TEST(BinaryProtocol, CommandWireFixtures) {
     EXPECT_EQ(std::get<CommandRecord>(decode_command(expected_cancel)).request,
               (ClientRequest{CancelOrder{3, 4}}));
     const Bytes expected_replace{
-        2, 3, 57, 0, 0, 0,
+        3, 3, 57, 0, 0, 0,
         1, 0, 0, 0, 0, 0, 0, 0,
         2, 0, 0, 0, 0, 0, 0, 0,
         3, 0, 0, 0, 0, 0, 0, 0,
@@ -70,7 +70,7 @@ TEST(BinaryProtocol, CommandWireFixtures) {
 
 TEST(BinaryProtocol, EventWireFixtures) {
     const Bytes expected{
-        2, 4, 66, 0, 0, 0,
+        3, 4, 66, 0, 0, 0,
         1, 0, 0, 0, 0, 0, 0, 0,
         2, 0, 0, 0, 0, 0, 0, 0, 1, 0,
         3, 0, 0, 0, 0, 0, 0, 0,
@@ -82,7 +82,7 @@ TEST(BinaryProtocol, EventWireFixtures) {
     const ResultEvent event{1, 2, {true, {{3, 4, 7, 8, 5, 6}}, RequestError::None}};
     EXPECT_EQ(event_bytes(event), expected);
     expect_same_result(std::get<ResultEvent>(decode_event(expected)).result, event.result);
-    auto rejected = Bytes{2, 4, 18, 0, 0, 0,
+    auto rejected = Bytes{3, 4, 18, 0, 0, 0,
                           1, 0, 0, 0, 0, 0, 0, 0,
                           2, 0, 0, 0, 0, 0, 0, 0, 0, 9};
     EXPECT_EQ(event_bytes({1, 2, {false, {}, RequestError::UnknownOrder}}), rejected);
@@ -114,7 +114,9 @@ TEST(BinaryProtocol, EveryRequestErrorRoundTripsWithStableCode) {
         RequestError::DuplicateRequestIdWithDifferentPayload, RequestError::OutOfOrderCommand,
         RequestError::InvalidOrderId, RequestError::InvalidSide, RequestError::InvalidPrice,
         RequestError::InvalidQuantity, RequestError::DuplicateOrderId,
-        RequestError::UnknownOrder, RequestError::ReplacementFailed, RequestError::InvalidAccountId};
+        RequestError::UnknownOrder, RequestError::ReplacementFailed, RequestError::InvalidAccountId,
+        RequestError::AccountOwnershipViolation, RequestError::MaxOrderSizeExceeded,
+        RequestError::PositionLimitExceeded};
     for (std::size_t code = 0; code < errors.size(); ++code) {
         const RequestResult result{code == 0, {}, errors[code]};
         const auto bytes = event_bytes({9, 7, result});

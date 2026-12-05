@@ -112,6 +112,18 @@ inline std::uint64_t command_stream_checksum(
   return hash.value();
 }
 
+[[nodiscard]] inline std::uint64_t recording_input_checksum(
+    std::uint64_t seed, const RiskConfig& risk,
+    const std::vector<CommandRecord>& records) noexcept {
+  Fnv1a64 hash;
+  hash.add_u64(0x5245434f52444933ULL); // Recording format v3.
+  hash.add_u64(seed);
+  hash.add_u64(risk.max_order_size);
+  hash.add_u64(risk.max_position);
+  hash.add_u64(command_stream_checksum(seed, records));
+  return hash.value();
+}
+
 inline void add_book_snapshot(
     Fnv1a64 &hash,
     const OrderBookSnapshot &snapshot) noexcept {
@@ -161,9 +173,11 @@ inline std::uint64_t outcome_checksum(
   Fnv1a64 hash;
 
   // Outcome format/version marker.
-  hash.add_u64(0x4f5554434f4d4532ULL);
+  hash.add_u64(0x4f5554434f4d4533ULL);
 
   hash.add_u64(results.size());
+  hash.add_u64(processor.risk_config().max_order_size);
+  hash.add_u64(processor.risk_config().max_position);
 
   for (const auto &result : results) {
     hash.add_bool(result.accepted);
@@ -199,6 +213,7 @@ inline std::uint64_t outcome_checksum(
 
 struct Recording {
   std::uint64_t seed{0};
+  RiskConfig risk_config{};
 
   std::vector<CommandRecord> records;
 
@@ -208,8 +223,8 @@ struct Recording {
 
 class Recorder {
 public:
-  explicit Recorder(std::uint64_t seed)
-      : seed_(seed) {
+  explicit Recorder(std::uint64_t seed, RiskConfig risk = {})
+      : seed_(seed), processor_(risk) {
   }
 
   [[nodiscard]]
@@ -245,8 +260,9 @@ public:
   Recording finish() const {
     return Recording{
         seed_,
+        processor_.risk_config(),
         records_,
-        command_stream_checksum(seed_, records_),
+        recording_input_checksum(seed_, processor_.risk_config(), records_),
         outcome_checksum(results_, processor_)};
   }
 
@@ -283,6 +299,7 @@ struct ReplayReport {
   std::uint64_t actual_outcome_checksum{0};
 
   std::vector<RequestResult> results;
+  std::vector<AuditEvent> audit_events;
 
   [[nodiscard]]
   bool valid() const noexcept {
@@ -300,9 +317,8 @@ public:
 
     // First verify that neither the seed nor recorded commands changed.
     report.actual_input_checksum =
-        command_stream_checksum(
-            recording.seed,
-            recording.records);
+        recording_input_checksum(
+            recording.seed, recording.risk_config, recording.records);
 
     if (report.actual_input_checksum !=
         recording.input_checksum) {
@@ -313,7 +329,7 @@ public:
       return report;
     }
 
-    RequestProcessor replayed;
+    RequestProcessor replayed(recording.risk_config);
 
     report.results.reserve(
         recording.records.size());
@@ -325,6 +341,8 @@ public:
               record.command_sequence,
               record.request));
     }
+
+    report.audit_events = replayed.audit_log();
 
     // Then verify that replay generated exactly the same results,
     // executions, sequence state and final order book.

@@ -41,6 +41,8 @@ const char* request_error_message(RequestError error) noexcept {
     case RequestError::ReplacementFailed: return "REPLACEMENT_FAILED";
     case RequestError::InvalidAccountId: return "INVALID_ACCOUNT_ID";
     case RequestError::AccountOwnershipViolation: return "ACCOUNT_OWNERSHIP_VIOLATION";
+    case RequestError::MaxOrderSizeExceeded: return "MAX_ORDER_SIZE_EXCEEDED";
+    case RequestError::PositionLimitExceeded: return "POSITION_LIMIT_EXCEEDED";
     }
     return "UNKNOWN_ERROR";
 }

@@ -758,3 +758,48 @@ command history, and sequence counters form one ordered state machine. If the
 processor is later moved to a worker, requests should enter a bounded ordered
 queue and the processor must remain single-writer unless its state model is
 redesigned for concurrency.
+
+## Deterministic pre-trade risk controls and audit events
+
+`RequestProcessor` applies configurable maximum order-size and account position
+limits before changing the order book. Position checks include both filled net
+position and remaining quantities in resting orders. The risk ledger is updated
+from executions and order cancellations/replacements. Rejections are normal
+processor outcomes and consume an in-order command sequence, so replay produces
+the same decision when supplied with the same `RiskConfig` and command history.
+
+The gateway already applies token-bucket message-rate limits per connection and
+per authenticated account. These are ingress controls: they reject traffic
+before it enters the deterministic command history. They are intentionally
+separate from processor risk checks because token buckets depend on elapsed
+wall-clock time.
+
+`RequestProcessor::audit_log()` exposes an append-only in-memory sequence of
+`AuditEvent` records for each in-order command, including accepted commands and
+business/risk rejections. Each record contains request ID, command sequence,
+account ID, request payload and the deterministic result. It deliberately omits
+wall-clock timestamps from the ordering key. This is an in-memory prototype
+facility, not yet a durable compliance audit store; persistence, tamper evidence,
+rotation and recovery remain future work.
+
+
+## Bounded queue, risk policy and audit trail
+
+A reusable `BoundedQueue<T>` component now provides non-blocking `try_push`,
+blocking consumer-side `wait_pop`, FIFO ordering and close-and-drain semantics.
+It is currently a tested infrastructure component; the TCP gateway still calls
+`RequestProcessor` on its event-loop thread. A dedicated matching worker and
+completion routing are the next integration stage.
+
+The processor applies maximum order-size and projected account-position limits.
+Projected exposure includes filled net position plus outstanding same-side order
+quantity. Execution, cancel and replace paths update the risk ledger. The
+message-rate controls remain in the gateway and use per-connection and
+per-account token buckets.
+
+Each in-order processor command creates an `AuditEvent`, including deterministic
+business and risk rejections. Events are ordered by command sequence and contain
+no wall-clock timestamp. The audit vector is currently in-memory only. Replay
+recordings checksum the risk configuration and replay reconstructs the same audit
+events when supplied with the same commands and limits. Transport-level
+authentication, parsing and rate-limit failures are outside the processor audit.

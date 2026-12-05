@@ -238,3 +238,45 @@ TEST(
       report.results.size(),
       recording.records.size());
 }
+
+
+TEST(ReplayLog, CustomRiskConfigurationAndRejectionsReplayDeterministically) {
+  const RiskConfig limits{5, 10};
+  replay_log::Recorder recorder(1234, limits);
+
+  const auto rejected = recorder.record(
+      1, 1, NewOrder{101, Side::Buy, 100, 6, 1001});
+  const auto accepted = recorder.record(
+      2, 2, NewOrder{102, Side::Buy, 100, 5, 1001});
+
+  EXPECT_FALSE(rejected.accepted);
+  EXPECT_EQ(rejected.error, RequestError::MaxOrderSizeExceeded);
+  EXPECT_TRUE(accepted.accepted);
+
+  const auto recording = recorder.finish();
+  EXPECT_EQ(recording.risk_config.max_order_size, 5U);
+  EXPECT_EQ(recording.risk_config.max_position, 10U);
+
+  const auto report = replay_log::Replayer::replay_and_validate(recording);
+  EXPECT_TRUE(report.valid());
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_FALSE(report.results[0].accepted);
+  EXPECT_EQ(report.results[0].error, RequestError::MaxOrderSizeExceeded);
+  EXPECT_TRUE(report.results[1].accepted);
+  ASSERT_EQ(report.audit_events.size(), 2U);
+  EXPECT_EQ(report.audit_events[0].result.error,
+            RequestError::MaxOrderSizeExceeded);
+  EXPECT_EQ(report.audit_events[0].command_sequence, 1U);
+}
+
+TEST(ReplayLog, ChangingRiskConfigurationInvalidatesRecordingInputChecksum) {
+  replay_log::Recorder recorder(1234, RiskConfig{5, 10});
+  ASSERT_FALSE(recorder.record(
+      1, 1, NewOrder{101, Side::Buy, 100, 6, 1001}).accepted);
+  auto recording = recorder.finish();
+  recording.risk_config.max_order_size = 6;
+
+  const auto report = replay_log::Replayer::replay_and_validate(recording);
+  EXPECT_EQ(report.error, replay_log::ReplayError::InputChecksumMismatch);
+  EXPECT_TRUE(report.results.empty());
+}
