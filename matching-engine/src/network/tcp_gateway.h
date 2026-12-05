@@ -6,9 +6,14 @@
 #include <string>
 #include <atomic>
 
+struct RateLimitConfig {
+  double capacity{10.0};
+  double refill_rate{5.0};
+};
+
 class TcpGateway{
 public:
-  explicit TcpGateway(RequestProcessor& processor, std::uint16_t port = 9000);
+  explicit TcpGateway(RequestProcessor& processor, std::uint16_t port = 9000, RateLimitConfig rate_limit = {});
   // starts the server. this function runs until an error occurs
   // or the process is interrupted
   void run();
@@ -19,6 +24,8 @@ private:
 
   RequestProcessor& processor_;
   std::uint16_t port_;
+  RateLimitConfig rate_limit_;
+
   RequestId next_requeist_id_{1};
   std::atomic<bool> stop_requested_{false};
 
